@@ -28,6 +28,7 @@ const (
 	licensePath   = "/v1/query/get-exact-application-licenses"
 	associatePath = "/aladdin/v1/authorization/associate-license"
 	passagePath   = "/passage/v6/devices/"
+	geosPath      = "/discovery/v12/geos"
 )
 
 var udid = "U1." + tenant + ".hma101." + strings.Repeat("AB", 32)
@@ -67,6 +68,9 @@ func newFakeHMA(t *testing.T) *fakeHMA {
 			"device_udid": r.PathValue("udid"), "device_password": devicePassword, "openvpn_ca_certificate": caPEM,
 		}}})
 	})
+	f.mux.HandleFunc("GET "+geosPath, func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, geos)
+	})
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(strings.NewReader(string(body)))
@@ -88,6 +92,30 @@ func newFakeHMA(t *testing.T) *fakeHMA {
 	t.Cleanup(f.server.Close)
 	return f
 }
+
+type object = map[string]any
+
+func city(key, name, state string) object {
+	return object{"location_key": key, "location_city": name, "state": state}
+}
+
+// geos is the answer of discovery/v12/geos. Two Portlands, and everything that
+// must not be listed: an inactive country, an inactive city, a country with none.
+var geos = object{"status": object{"code": 0}, "data": object{"geos": []object{
+	{"location_key": "US", "country_code": "US", "country": "United States", "state": "active", "cities": []object{
+		city("US-OR-PORTLAND", "Portland", "active"),
+		city("US-ME-PORTLAND", "Portland", "active"),
+		city("US-NY-NEW-YORK", "New York", "active"),
+		city("US-XX-GONE", "Gone", "inactive"),
+	}},
+	{"location_key": "AU", "country_code": "AU", "country": "Australia", "cities": []object{
+		{"location_key": "AU-2-SYDNEY", "location_name": "Sydney"},
+	}},
+	{"location_key": "ZZ", "country_code": "ZZ", "country": "Nowhere", "state": "inactive", "cities": []object{
+		city("ZZ-1-LOST", "Lost", "active"),
+	}},
+	{"location_key": "AQ", "country_code": "AQ", "country": "Antarctica", "state": "active", "cities": []object{}},
+}}}
 
 func reply(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")

@@ -49,6 +49,7 @@ func handleAccount(mux *http.ServeMux, dir string, state store.State, hmaURL str
 	a := &account{dir: dir, hma: client, state: state, secrets: secrets}
 	rpc.Handle(mux, "login", a.login)
 	rpc.Handle(mux, "logout", a.logout)
+	rpc.Handle(mux, "locations", (&locations{account: a}).list)
 	return nil
 }
 

@@ -25,6 +25,9 @@ const usage = `Usage: pfarm <command>
 Commands:
   serve         run the main process that holds the Ports, in the foreground
   ls [--json]   show every Port
+  locations [--json] [filter]
+                list the Locations; filter by country code, or by the start of a
+                word of the country or city
   login         sign in with an HMA license key, asked for or read from standard input
   logout        delete the license key and credentials
   help          show this text
@@ -69,7 +72,7 @@ func run(args []string) error {
 	command := args[0]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	var asJSON bool
-	var singboxPath string
+	var singboxPath, filter string
 	switch command {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
@@ -77,13 +80,19 @@ func run(args []string) error {
 	case "serve":
 		flags.StringVar(&singboxPath, "sing-box", "", "")
 	case "login", "logout":
-	case "ls":
+	case "ls", "locations":
 		flags.BoolVar(&asJSON, "json", false, "print JSON")
 	default:
 		return errUsage
 	}
 	flags.Usage = func() {}
-	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+	err := flags.Parse(args[1:])
+	if err == nil && command == "locations" && flags.NArg() > 0 {
+		// Flag parsing stops at the filter; flags may follow it too.
+		filter = flags.Arg(0)
+		err = flags.Parse(flags.Args()[1:])
+	}
+	if errors.Is(err, flag.ErrHelp) {
 		fmt.Print(usage)
 		return nil
 	} else if err != nil || flags.NArg() > 0 {
@@ -100,6 +109,8 @@ func run(args []string) error {
 		return login(dir)
 	case "logout":
 		return logout(dir)
+	case "locations":
+		return locations(dir, filter, asJSON)
 	}
 	return ls(dir, asJSON)
 }

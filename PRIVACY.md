@@ -135,6 +135,7 @@ user: `~/.local/state/pfarm/` on Linux (or under `$XDG_STATE_HOME`),
 | File | Contents |
 |---|---|
 | `state.json` | A random fingerprint that identifies this installation to HMA, and, while signed in, the registered Device: tenant, container and device ids, the OpenVPN CA certificate and when the credentials were fetched. |
+| `locations.json` | HMA's public location list and when it was fetched. |
 | `secrets.json` | Your HMA license key, the Device password and the token-renewal (refresh) token. |
 
 **Secrets are not encrypted.** `secrets.json` is protected only by its file permissions
@@ -149,6 +150,7 @@ that includes it can read it. Keys, passwords, tokens and Device ids are redacte
 | `https://my-win.avast.com/v1/query/get-exact-application-licenses` | On `pfarm login` | Look up the subscription behind your license key | Your real IP, the license key and the fingerprint |
 | `https://api.se-platform.com/aladdin/v1/authorization/associate-license` | On `pfarm login` | Register this installation as its own HMA Device | Your real IP, the license key and the fingerprint |
 | `https://api.se-platform.com/passage/v6/devices/…/credentials` | On `pfarm login` | Fetch the Device's VPN password and CA certificate | Your real IP and the Device id |
+| `https://api.se-platform.com/discovery/v12/geos` | On `pfarm locations`, when the stored list is more than 12 hours old or missing; no key or token is sent | Fetch HMA's public location list | Your real IP |
 | `https://github.com/SagerNet/sing-box/releases/download/v1.14.2/…`, which redirects to GitHub's download servers (`*.githubusercontent.com`) | On the first `pfarm serve`, and again only if the stored copy is gone or no longer matches its checksum. Never with `pfarm serve --sing-box <path>` | Download the official sing-box release, checked against a SHA-256 built into `pfarm` and kept in the state directory | Your real IP and the platform of the archive |
 
 As the desktop app does, `pfarm` identifies itself to these services as the HMA Windows
