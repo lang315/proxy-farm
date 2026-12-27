@@ -32,11 +32,9 @@ type account struct {
 	secrets store.Secrets
 }
 
-func handleAccount(mux *http.ServeMux, dir string, state store.State) error {
+func handleAccount(mux *http.ServeMux, dir string, state store.State, hmaURL string) error {
 	log.SetOutput(redact.Writer(os.Stderr))
-	// PFARM_TEST_HMA_URL points the tests at their fake backend. It is not in
-	// the help, and hma.New accepts loopback addresses only.
-	client, err := hma.New(os.Getenv("PFARM_TEST_HMA_URL"))
+	client, err := hma.New(hmaURL)
 	if err != nil {
 		return err
 	}

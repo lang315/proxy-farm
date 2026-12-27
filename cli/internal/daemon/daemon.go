@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/lang315/proxy-farm/cli/internal/rpc"
+	"github.com/lang315/proxy-farm/cli/internal/singbox"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
@@ -20,8 +21,9 @@ type Port struct {
 	LastError string `json:"lastError"`
 }
 
-// Run serves commands on the state directory until ctx ends.
-func Run(ctx context.Context, dir string) error {
+// Run serves commands on the state directory until ctx ends. hmaURL is for
+// tests only and empty otherwise; see hma.New.
+func Run(ctx context.Context, dir string, sb singbox.Source, hmaURL string) error {
 	if err := store.Prepare(dir); err != nil {
 		return err
 	}
@@ -37,12 +39,21 @@ func Run(ctx context.Context, dir string) error {
 	if err := store.Save(dir, state); err != nil {
 		return err
 	}
+	// Before the socket: no command is accepted without a usable sing-box.
+	bin, err := sb.Ensure(ctx, dir)
+	if ctx.Err() != nil {
+		return nil // stopped during the download
+	}
+	if err != nil {
+		return err
+	}
+	log.Printf("using sing-box at %s", bin)
 	listener, err := rpc.Listen(store.SocketPath(dir))
 	if err != nil {
 		return err
 	}
 	mux := http.NewServeMux()
-	if err := handleAccount(mux, dir, state); err != nil {
+	if err := handleAccount(mux, dir, state, hmaURL); err != nil {
 		return err
 	}
 	rpc.Handle(mux, "ls", func(context.Context, struct{}) ([]Port, error) {

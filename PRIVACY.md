@@ -142,13 +142,14 @@ user: `~/.local/state/pfarm/` on Linux (or under `$XDG_STATE_HOME`),
 that includes it can read it. Keys, passwords, tokens and Device ids are redacted from
 `pfarm`'s logs and error messages.
 
-**Network connections.** Only `pfarm login` contacts anything:
+**Network connections.**
 
 | Destination | When | Why | What it sees |
 |---|---|---|---|
 | `https://my-win.avast.com/v1/query/get-exact-application-licenses` | On `pfarm login` | Look up the subscription behind your license key | Your real IP, the license key and the fingerprint |
 | `https://api.se-platform.com/aladdin/v1/authorization/associate-license` | On `pfarm login` | Register this installation as its own HMA Device | Your real IP, the license key and the fingerprint |
 | `https://api.se-platform.com/passage/v6/devices/…/credentials` | On `pfarm login` | Fetch the Device's VPN password and CA certificate | Your real IP and the Device id |
+| `https://github.com/SagerNet/sing-box/releases/download/v1.14.2/…`, which redirects to GitHub's download servers (`*.githubusercontent.com`) | On the first `pfarm serve`, and again only if the stored copy is gone or no longer matches its checksum. Never with `pfarm serve --sing-box <path>` | Download the official sing-box release, checked against a SHA-256 built into `pfarm` and kept in the state directory | Your real IP and the platform of the archive |
 
 As the desktop app does, `pfarm` identifies itself to these services as the HMA Windows
 app.
