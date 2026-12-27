@@ -10,8 +10,8 @@ import (
 
 var start = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-func every(string) bool  { return true }
-func none(string) bool { return false }
+func every(string) bool { return true }
+func none(string) bool  { return false }
 
 func ips(known []store.Server) (all []string) {
 	for _, s := range known {
