@@ -157,7 +157,8 @@ turn. It returns once the new exit IP is confirmed and prints the old and the ne
 Port at a time, not `all`, and the Port must be switched on.
 
 If there is no other free Server, `pfarm` asks HMA for new ones once. If there is still
-none, the Port keeps its connection and the command fails. The command also exits with
+none, or if HMA has refused to renew the sign-in and still does, the Port keeps its
+connection and the command fails. The command also exits with
 code 1, saying why, if the Port does not come up on its new Server (it then keeps
 retrying by itself and may move on; see `pfarm ls`), or if the new exit IP is the old one
 or either of them could not be looked up. A rotation counts against the same limit on
