@@ -73,9 +73,14 @@ func (f *fakePorts) breakExitIP(path, answer string) {
 }
 
 // letGo brings up the tunnels of the "slow" runs.
-func (f *fakePorts) letGo(t *testing.T) {
+func (f *fakePorts) letGo(t *testing.T) { f.signal(t, "go") }
+
+// drop ends the tunnels of the "drop" and "reconnect" runs.
+func (f *fakePorts) drop(t *testing.T) { f.signal(t, "drop") }
+
+func (f *fakePorts) signal(t *testing.T, name string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(f.dir, "go"), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.dir, name), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -132,7 +137,8 @@ type farm struct {
 var portBlock atomic.Int32
 
 // newFarm starts serve 20 times faster than real: 90 s become 4.5 s, a token
-// comes back after 0.5 s and starts are 0.1 to 0.25 s apart. Later env entries
+// comes back after 0.5 s, starts are 0.1 to 0.25 s apart, probes come every 1.5 s
+// and the first back-off takes 1.2 to 1.8 s. Later env entries
 // win.
 func newFarm(t *testing.T, env ...string) *farm {
 	t.Helper()
@@ -159,6 +165,7 @@ func (f *farm) start(t *testing.T) {
 type row struct {
 	Port                               int
 	State, Location, ExitIP, LastError string
+	NextAttempt                        time.Time
 }
 
 func (f *farm) ls(t *testing.T) []row {

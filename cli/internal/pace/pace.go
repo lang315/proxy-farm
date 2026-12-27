@@ -67,6 +67,13 @@ func NewStarts(speed int, fullAt time.Time, save func(fullAt time.Time) error) *
 	}
 }
 
+// TokenIn says how long it takes until there is a token, by the saved fullAt; 0
+// means that there is one.
+func (s *Starts) TokenIn(fullAt time.Time) time.Duration {
+	_, wait := Bucket{Refill: refill / s.speed, FullAt: fullAt}.Take(time.Now())
+	return wait
+}
+
 // Slot waits until fewer than 3 Ports are connecting. Call release once the
 // Port is online or has failed.
 func (s *Starts) Slot(ctx context.Context) (release func(), err error) {

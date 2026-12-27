@@ -43,8 +43,9 @@ func (s Selection) indexes(all []store.Port) ([]int, error) {
 	return found, nil
 }
 
-// start switches Ports on and waits until each is online or has failed. A Port
-// keeps its Server unless another switched-on Port has taken it.
+// start switches Ports on and waits until each is online or has failed once. A
+// Port keeps its Server unless another switched-on Port has taken it. One that
+// waits for its back-off is tried now.
 func (p *ports) start(ctx context.Context, in Selection) ([]Outcome, error) {
 	pools, err := p.discoverFor(ctx, in)
 	if err != nil {
@@ -97,8 +98,8 @@ func (p *ports) discoverFor(ctx context.Context, in Selection) (map[string]pool,
 	return pools, nil
 }
 
-// switchOn starts the selected Ports that are not running, as far as the limit
-// and the Servers allow. The others are returned as refused.
+// switchOn starts the selected Ports that are not online, as far as the limit and
+// the Servers allow. The others are returned as refused.
 func (p *ports) switchOn(in Selection, pools map[string]pool) (runs []started, refused []Outcome, _ error) {
 	a := p.account
 	a.mu.Lock()
@@ -117,7 +118,8 @@ func (p *ports) switchOn(in Selection, pools map[string]pool) (runs []started, r
 	for _, i := range selected {
 		port := next.Ports[i]
 		if l := p.live[port.Number]; l.running() {
-			runs = append(runs, started{port, l})
+			l.renew()
+			runs = append(runs, started{port, l, l.settled})
 			continue
 		}
 		refuse := func(why string) {
@@ -153,7 +155,7 @@ func (p *ports) switchOn(in Selection, pools map[string]pool) (runs []started, r
 		}
 	}
 	for _, port := range launch {
-		runs = append(runs, started{port, p.launch(port)})
+		runs = append(runs, p.launch(port))
 	}
 	return runs, refused, nil
 }

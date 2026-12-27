@@ -3,11 +3,12 @@ package daemon
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
+	cryptorand "crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"time"
@@ -25,6 +26,9 @@ const (
 	firstPort      = 31001
 	connectTimeout = 90 * time.Second
 
+	probeEvery  = 30 * time.Second
+	exitIPEvery = 30 * time.Minute
+
 	// Tries when another program keeps taking the control API's port.
 	controlPortTries = 5
 )
@@ -35,9 +39,12 @@ const (
 	stateConnecting = "connecting"
 	stateVerifying  = "verifying"
 	stateOnline     = "online"
-	stateFailed     = "failed"
+	stateRetrying   = "retrying"
+	stateFailed     = "failed" // and not tried again
 	stateStopped    = "stopped"
 )
+
+const rateLimited = "rate-limited: too many connection attempts in a short time could get the HMA account suspended"
 
 // Why a Port failed.
 var (
@@ -46,6 +53,7 @@ var (
 	errPortTaken   = errors.New("the Port number is in use by another program")
 	errControlPort = errors.New("the port of the control API was taken")
 	errExited      = errors.New("sing-box exited")
+	errDropped     = errors.New("the tunnel dropped")
 )
 
 type AddRequest struct {
@@ -73,6 +81,8 @@ type Port struct {
 	Location  string `json:"location"`
 	ExitIP    string `json:"exitIp"`
 	LastError string `json:"lastError"`
+	// NextAttempt is set while the state is retrying.
+	NextAttempt time.Time `json:"nextAttempt,omitzero"`
 }
 
 // ports owns the sing-box processes. What must survive a restart is in
@@ -85,6 +95,7 @@ type ports struct {
 	first     int
 	limit     int // of Ports that are switched on
 	timeout   time.Duration
+	speed     time.Duration // divides the waits
 	starts    *pace.Starts
 
 	// ctx ends when serve stops, not when the client of an `add` goes away.
@@ -98,18 +109,64 @@ type ports struct {
 	live map[int]*live
 }
 
-// live is one run of a Port, from a start to a failure or a stop. Its state,
-// exitIP and lastError are guarded by account.mu.
+// live is one run of a Port, from a start to a stop, through any number of
+// connections. All but ctx, cancel and done is guarded by account.mu.
 type live struct {
 	state, exitIP, lastError string
 	ctx                      context.Context
 	cancel                   context.CancelFunc
-	// settled is closed when the Port is online for the first time or has ended.
+	// settled is closed when the Port is online or has failed for the first time
+	// since the user started it.
+	settled chan struct{}
 	// done is closed when the run has ended and its process is gone.
-	settled, done chan struct{}
+	done chan struct{}
+
+	failures int                // since it was online or the user started it
+	next     time.Time          // of the next attempt, while retrying
+	wake     context.CancelFunc // ends the wait for it
 }
 
-// running says whether the run has a process or is on its way to one.
+// settle needs account.mu.
+func (l *live) settle() {
+	if !l.isSettled() {
+		close(l.settled)
+	}
+}
+
+func (l *live) isSettled() bool {
+	select {
+	case <-l.settled:
+		return true
+	default:
+		return false
+	}
+}
+
+// online also ends the back-off. It needs account.mu.
+func (l *live) online(exitIP string) {
+	l.state, l.exitIP, l.lastError, l.failures = stateOnline, exitIP, "", 0
+	if exitIP == "" {
+		l.lastError = "the Exit IP is unknown: no lookup service answered"
+	}
+	l.settle()
+}
+
+// renew is a start by the user of a run that is not online: the back-off starts
+// over, a wait for it ends, and settled counts from now. A connection on its way
+// is left alone. It needs account.mu.
+func (l *live) renew() {
+	if l.state == stateOnline || !l.isSettled() {
+		return
+	}
+	l.failures, l.settled = 0, make(chan struct{})
+	if l.state == stateRetrying {
+		l.state, l.next = stateQueued, time.Time{}
+		l.wake()
+	}
+}
+
+// running says whether the run has a process or is on its way to one, if only
+// after a back-off.
 func (l *live) running() bool {
 	return l != nil && l.ctx.Err() == nil && l.state != stateFailed && l.state != stateStopped
 }
@@ -122,6 +179,7 @@ func newPorts(ctx context.Context, a *account, l *locations, bin string, limit i
 		limit:    limit,
 		first:    cmp.Or(o.FirstPort, firstPort),
 		timeout:  connectTimeout / time.Duration(speed),
+		speed:    time.Duration(speed),
 		live:     map[int]*live{},
 	}
 	if o.ExitIPServices != nil {
@@ -163,13 +221,27 @@ func (p *ports) row(port store.Port) Port {
 	row := Port{Number: port.Number, Location: port.Location, State: stateStopped}
 	if l := p.live[port.Number]; l != nil && port.On {
 		row.State, row.ExitIP, row.LastError = l.state, l.exitIP, l.lastError
+		var wait time.Duration
+		switch l.state {
+		case stateRetrying:
+			wait = time.Until(l.next)
+		case stateQueued:
+			if wait = p.starts.TokenIn(time.UnixMilli(p.account.state.AttemptsFullAt)); wait == 0 {
+				return row
+			}
+			row.State, row.LastError = stateRetrying, rateLimited
+		default:
+			return row
+		}
+		// From now, not l.next itself: the timers stand still while a laptop sleeps.
+		row.NextAttempt = time.Now().Add(wait).Truncate(time.Second)
 	}
 	return row
 }
 
 // add creates up to in.Count Ports in one Location and waits until each is
-// online or has failed. A failed Port stays in the list. Once created, a Port no
-// longer depends on ctx.
+// online or has failed once. A failed Port stays in the list and keeps trying.
+// Once created, a Port no longer depends on ctx.
 func (p *ports) add(ctx context.Context, in AddRequest) (AddResult, error) {
 	if in.Count < 1 {
 		return AddResult{}, errors.New("the number of Ports must be at least 1")
@@ -240,7 +312,7 @@ func (p *ports) create(location hma.Location, servers []string, count int) (runs
 		return nil, "", err
 	}
 	for i := range runs {
-		runs[i].live = p.launch(runs[i].port)
+		runs[i] = p.launch(runs[i].port)
 	}
 	return runs, short, nil
 }
@@ -285,14 +357,15 @@ func freeServer(all []store.Port, servers []string) (string, bool) {
 }
 
 type started struct {
-	port store.Port
-	live *live
+	port    store.Port
+	live    *live
+	settled <-chan struct{} // of live, which gets a new one at the next start
 }
 
 // launch begins a new run of a Port. The one before it has ended or been
 // cancelled; the new one waits until that process is gone, so a Port never has
 // two. It needs account.mu, under which ready said yes.
-func (p *ports) launch(port store.Port) *live {
+func (p *ports) launch(port store.Port) started {
 	ctx, cancel := context.WithCancel(p.ctx)
 	l := &live{state: stateQueued, ctx: ctx, cancel: cancel, settled: make(chan struct{}), done: make(chan struct{})}
 	before := p.live[port.Number]
@@ -303,18 +376,18 @@ func (p *ports) launch(port store.Port) *live {
 		if before != nil {
 			<-before.done
 		}
-		p.run(ctx, port, l)
+		p.keep(ctx, port.Number, l, func() error { return p.hold(ctx, port, l) })
 	})
-	return l
+	return started{port, l, l.settled}
 }
 
-// await waits until each run is online or has ended. verb completes "Port N ..."
-// for a run that failed.
+// await waits until each run is online, has failed once or has ended. verb
+// completes "Port N ..." for a run that is not online.
 func (p *ports) await(ctx context.Context, runs []started, verb string) ([]Outcome, error) {
 	out := []Outcome{}
 	for _, r := range runs {
 		select {
-		case <-r.live.settled:
+		case <-r.settled:
 		case <-ctx.Done():
 			return nil, fmt.Errorf("stopped waiting for Port %d; pfarm ls shows its state", r.port.Number)
 		}
@@ -322,10 +395,13 @@ func (p *ports) await(ctx context.Context, runs []started, verb string) ([]Outco
 		o := Outcome{Port: Port{Number: r.port.Number, Location: r.port.Location, State: r.live.state, ExitIP: r.live.exitIP, LastError: r.live.lastError}}
 		p.account.mu.Unlock()
 		switch o.State {
-		case stateFailed:
-			o.Problem = fmt.Sprintf("Port %d %s: %s", o.Number, verb, o.LastError)
+		case stateOnline:
 		case stateStopped:
 			o.Problem = fmt.Sprintf("Port %d was stopped before it was online", o.Number)
+		case stateFailed:
+			o.Problem = fmt.Sprintf("Port %d %s: %s", o.Number, verb, o.LastError)
+		default: // possibly on its next attempt by now
+			o.Problem = fmt.Sprintf("Port %d %s: %s; it keeps retrying by itself, see: pfarm ls", o.Number, verb, o.LastError)
 		}
 		out = append(out, o)
 	}
@@ -339,27 +415,48 @@ func (p *ports) set(change func()) {
 	change()
 }
 
-// run takes a Port from queued to online and stays until it fails or ctx ends.
-// Its process is gone when it returns. Nothing is retried.
-func (p *ports) run(ctx context.Context, port store.Port, l *live) {
-	settle := sync.OnceFunc(func() { close(l.settled) })
-	defer settle()
-	err := p.hold(ctx, port, l, settle)
-	p.set(func() {
-		l.exitIP = ""
-		if ctx.Err() != nil {
-			l.state, l.lastError = stateStopped, ""
+// keep holds a Port online until ctx ends: after each failure it waits for the
+// back-off and tries again. hold returns why the Port is not online, once its
+// process is gone, so there is none during the wait.
+func (p *ports) keep(ctx context.Context, number int, l *live, hold func() error) {
+	for {
+		err := hold()
+		wait, delay := p.failed(ctx, l, err)
+		if wait == nil {
 			return
 		}
-		l.state, l.lastError = stateFailed, redact.String(err.Error())
-	})
-	if ctx.Err() == nil {
-		log.Printf("Port %d failed: %v", port.Number, err)
+		log.Printf("Port %d is not online: %v; next attempt in %v", number, err, delay.Round(time.Second))
+		<-wait.Done()
+		p.set(func() { l.state, l.next = stateQueued, time.Time{} })
 	}
 }
 
-// hold connects the Port and returns why it is no longer connected.
-func (p *ports) hold(ctx context.Context, port store.Port, l *live, online func()) error {
+// failed records why a Port is not online. The context it returns ends with the
+// back-off or a renew; it is nil when the run is over.
+func (p *ports) failed(ctx context.Context, l *live, err error) (wait context.Context, delay time.Duration) {
+	p.account.mu.Lock()
+	defer p.account.mu.Unlock()
+	defer l.settle()
+	l.exitIP = ""
+	if ctx.Err() != nil {
+		l.state, l.lastError = stateStopped, ""
+		return nil, 0
+	}
+	l.lastError = redact.String(err.Error())
+	if errors.Is(err, errNotSignedIn) {
+		l.state = stateFailed
+		return nil, 0
+	}
+	delay = pace.Backoff(l.failures, rand.Float64()) / p.speed
+	l.failures++
+	l.state, l.next = stateRetrying, time.Now().Add(delay)
+	wait, l.wake = context.WithDeadline(ctx, l.next)
+	return wait, delay
+}
+
+// hold connects the Port and returns why it is no longer connected. Its process
+// is gone by then.
+func (p *ports) hold(ctx context.Context, port store.Port, l *live) error {
 	release, err := p.starts.Slot(ctx)
 	if err != nil {
 		return err
@@ -368,9 +465,10 @@ func (p *ports) hold(ctx context.Context, port store.Port, l *live, online func(
 	defer release()
 
 	var process *engine.Process
+	var config engine.Config
 	for range controlPortTries {
 		// Each try is a process start and pays for it.
-		process, err = p.connect(ctx, port, l)
+		process, config, err = p.connect(ctx, port, l)
 		if !errors.Is(err, errControlPort) {
 			break
 		}
@@ -380,46 +478,74 @@ func (p *ports) hold(ctx context.Context, port store.Port, l *live, online func(
 	}
 	defer process.Stop()
 	release()
-	online()
-	select {
-	case <-ctx.Done():
-	case <-process.Refused():
-	case <-process.Done():
+
+	alive, cancel := whileUp(ctx, process)
+	defer cancel()
+	err = watch(alive, p.speed, func() error {
+		return engine.Healthy(alive, config.ControlPort, config.ControlSecret)
+	}, func() {
+		// A failed lookup says nothing about the tunnel; the probe does.
+		if exitIP, err := engine.ExitIP(alive, config.Port, config.ProxyUser, config.ProxyPassword, p.services); err == nil {
+			p.set(func() { l.exitIP, l.lastError = exitIP, "" })
+		}
+	})
+	return cmp.Or(ctx.Err(), ended(process, port), err)
+}
+
+// watch probes a tunnel every 30 s and looks its Exit IP up again every 30
+// minutes, until a probe fails or ctx ends. One failed probe is a drop, as in
+// the desktop app: sing-box is then reconnecting by itself, 1, 2, 4 s and so on
+// apart, and no attempt token pays for that. After a long sleep there is one late
+// probe, not one for each that was missed.
+func watch(ctx context.Context, speed time.Duration, probe func() error, lookUp func()) error {
+	tick := time.NewTicker(probeEvery / speed)
+	defer tick.Stop()
+	for n := 1; ; n++ {
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if err := probe(); err != nil {
+			return err
+		}
+		if n%int(exitIPEvery/probeEvery) == 0 {
+			lookUp()
+		}
 	}
-	return cmp.Or(ctx.Err(), ended(process, port))
 }
 
 // connect starts sing-box and returns it once the tunnel works. On an error
 // the process is gone.
-func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engine.Process, err error) {
+func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engine.Process, config engine.Config, err error) {
 	p.set(func() { l.state = stateQueued })
 	if err := p.starts.Wait(ctx); err != nil {
-		return nil, err
+		return nil, config, err
 	}
 	// Now, not before the wait: another program may have come in between.
 	if !engine.PortFree(port.Number) {
-		return nil, errPortTaken
+		return nil, config, errPortTaken
 	}
 	state, secrets := p.account.snapshot()
 	if state.Device == nil {
-		return nil, errNotSignedIn
+		return nil, config, errNotSignedIn
 	}
 	controlPort, err := engine.ControlPort()
 	if err != nil {
-		return nil, err
+		return nil, config, err
 	}
 	// 64 hex digits, a form that redact always recognises.
 	key := make([]byte, 32)
-	rand.Read(key) // never fails
+	cryptorand.Read(key) // never fails
 	controlSecret := hex.EncodeToString(key)
-	config := engine.Config{
+	config = engine.Config{
 		Server: port.Server, Username: state.Device.UDID, Password: secrets.DevicePassword, CA: state.Device.CA,
 		Listen: listenAddress, Port: port.Number, ProxyUser: proxyUser, ProxyPassword: secrets.ProxyPassword,
 		ControlPort: controlPort, ControlSecret: controlSecret,
 	}
 	process, err := engine.Start(p.bin, config.Render())
 	if err != nil {
-		return nil, err
+		return nil, config, err
 	}
 	defer func() {
 		if err != nil {
@@ -435,43 +561,30 @@ func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engin
 	case <-process.Refused():
 	case <-process.Done():
 	case <-timeout.C:
-		return nil, errTimeout
+		return nil, config, errTimeout
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, config, ctx.Err()
 	}
 	if err := ended(process, port); err != nil {
-		return nil, err
+		return nil, config, err
 	}
 
 	p.set(func() { l.state = stateVerifying })
 	exitIP, err := p.verify(ctx, process, port, config)
 	if err != nil {
-		return nil, err
+		return nil, config, err
 	}
-	p.set(func() {
-		l.state, l.exitIP = stateOnline, exitIP
-		if exitIP == "" {
-			l.lastError = "the Exit IP is unknown: no lookup service answered"
-		}
-	})
+	p.set(func() { l.online(exitIP) })
 	log.Printf("Port %d is online", port.Number)
-	return process, nil
+	return process, config, nil
 }
 
 // verify looks up the Exit IP. When no service answers but the tunnel carries
 // traffic, the Port is usable all the same: the Exit IP is empty and there is
 // no error.
 func (p *ports) verify(ctx context.Context, process *engine.Process, port store.Port, c engine.Config) (exitIP string, err error) {
-	probes, cancel := context.WithCancel(ctx)
+	probes, cancel := whileUp(ctx, process)
 	defer cancel()
-	go func() {
-		select {
-		case <-process.Done():
-		case <-process.Refused():
-		case <-probes.Done():
-		}
-		cancel()
-	}()
 	for range 3 {
 		if exitIP, err = engine.ExitIP(probes, c.Port, c.ProxyUser, c.ProxyPassword, p.services); err == nil || probes.Err() != nil {
 			break
@@ -483,11 +596,31 @@ func (p *ports) verify(ctx context.Context, process *engine.Process, port store.
 	return exitIP, cmp.Or(ctx.Err(), ended(process, port), err)
 }
 
+// whileUp returns a context that ends when the process is no longer of use.
+func whileUp(ctx context.Context, process *engine.Process) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-process.Done():
+		case <-process.Refused():
+		case <-process.Reconnected():
+		case <-ctx.Done():
+		}
+		cancel()
+	}()
+	return ctx, cancel
+}
+
 // ended says why a process is no longer of use, or nil if it still is.
 func ended(process *engine.Process, port store.Port) error {
 	select {
 	case <-process.Refused():
 		return errRefused
+	default:
+	}
+	select {
+	case <-process.Reconnected():
+		return errDropped
 	default:
 	}
 	select {

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -163,32 +164,31 @@ func TestStoppingServeStopsPorts(t *testing.T) {
 func TestAddFailures(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		behaviours []string
-		want       string
+		behaviour string
+		want      string
 	}{
-		"refused":    {[]string{"refused"}, "refused the credentials"},
-		"timeout":    {[]string{"silent"}, "no connection within 90 s"},
-		"port taken": {[]string{"port-taken"}, "Port number is in use"},
-		"crash":      {[]string{"crash"}, "sing-box exited"},
-		"no traffic": {[]string{"dead"}, "no traffic passes"},
+		"refused":    {"refused", "refused the credentials"},
+		"timeout":    {"silent", "no connection within 90 s"},
+		"port taken": {"port-taken", "Port number is in use"},
+		"crash":      {"crash", "sing-box exited"},
+		"no traffic": {"dead", "no traffic passes"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newFarm(t)
-			f.script(t, "203.0.113.1", c.behaviours...)
+			f.script(t, "203.0.113.1", c.behaviour, c.behaviour, "ok")
 			r := pfarm(t, f.dir, "add", "us-ny-new-york")
+			failedAt := time.Now().UnixMilli()
 			wantFailure(t, r, c.want)
-			if !strings.Contains(r.stderr, "Port "+strconv.Itoa(f.first)) {
-				t.Errorf("the message does not name the Port: %s", r.stderr)
+			if !strings.Contains(r.stderr, "Port "+strconv.Itoa(f.first)) || !strings.Contains(r.stderr, "keeps retrying") {
+				t.Errorf("the message does not name the Port or say that it goes on: %s", r.stderr)
 			}
 			rows := f.ls(t)
-			if len(rows) != 1 || rows[0].State != "failed" || rows[0].Port != f.first || rows[0].ExitIP != "" || !strings.Contains(rows[0].LastError, c.want) {
+			if len(rows) != 1 || rows[0].State != "retrying" || rows[0].Port != f.first || rows[0].ExitIP != "" || !strings.Contains(rows[0].LastError, c.want) || rows[0].NextAttempt.IsZero() {
 				t.Errorf("rows = %+v", rows)
 			}
-			// Stopped, and never tried again: several back-offs' worth of time.
-			time.Sleep(500 * time.Millisecond)
-			runs := f.runs(t)
-			if len(runs) != 1 || alive(runs[0].Pid) {
+			// Nothing runs during the back-off.
+			if runs := f.runs(t); len(runs) != 1 || alive(runs[0].Pid) {
 				t.Errorf("%d starts, still running: %v", len(runs), alive(runs[0].Pid))
 			}
 			for _, s := range []string{devicePassword, udid} {
@@ -197,26 +197,130 @@ func TestAddFailures(t *testing.T) {
 				}
 			}
 
-			// The failed Port keeps its number and Server.
+			// It keeps its number and Server, for itself too, and comes back by itself.
 			if r := pfarm(t, f.dir, "add", "us-ny-new-york"); r.code != 0 {
 				t.Fatalf("second add = %+v", r)
 			}
 			wantRow(t, f.ls(t)[1], row{Port: f.first + 1, State: "online", Location: "us-ny-new-york", ExitIP: "203.0.113.2"})
+			rows = f.until(t, "back", func(rows []row) bool { return rows[0].State == "online" })
+			wantRow(t, rows[0], row{Port: f.first, State: "online", Location: "us-ny-new-york", ExitIP: "203.0.113.1"})
+			var at []int64
+			for _, run := range f.runs(t) {
+				if run.Server == "203.0.113.1" {
+					at = append(at, run.At)
+				}
+			}
+			// 30 s and 60 s, less 20%, at this speed. The command took a moment to end.
+			if len(at) != 3 || at[1]-failedAt < 900 || at[2]-at[1] < 2300 {
+				t.Errorf("failed at %d, started again at %v", failedAt, at)
+			}
 		})
 	}
 }
 
-// An online Port whose sing-box dies is failed, not online for ever.
-func TestCrashWhileOnline(t *testing.T) {
+// Every way in which an online Port can drop: no process is left, its traffic is
+// refused, and it comes back on the same Server.
+func TestReconnectAfterDrop(t *testing.T) {
 	t.Parallel()
-	f := newFarm(t)
-	if r := pfarm(t, f.dir, "add", "us-ny-new-york"); r.code != 0 {
-		t.Fatalf("add = %+v", r)
+	for name, c := range map[string]struct{ behaviour, want string }{
+		"crash":                 {"ok", "sing-box exited"},
+		"probe fails":           {"drop", "no traffic passes"},
+		"reconnected by itself": {"reconnect", "the tunnel dropped"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFarm(t, "PFARM_TEST_SPEED=10") // a back-off long enough to look at
+			f.script(t, "203.0.113.1", c.behaviour, "ok")
+			ok(t, f, "add", ny, "-n", "2")
+			password, _ := readJSON(t, filepath.Join(f.dir, "secrets.json"))["proxyPassword"].(string)
+			runs := f.runs(t)
+			first := runs[slices.IndexFunc(runs, func(r run) bool { return r.Port == f.first })]
+			if c.behaviour == "ok" {
+				syscall.Kill(first.Pid, syscall.SIGKILL)
+			} else {
+				f.drop(t)
+			}
+			for deadline := time.Now().Add(patience); alive(first.Pid); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("sing-box still runs")
+				}
+			}
+			if got, err := through("socks5", f.first, password); err == nil {
+				t.Errorf("traffic passed: %q", got)
+			}
+			rows := f.until(t, "retrying", func(rows []row) bool { return rows[0].State == "retrying" })
+			if rows[0].ExitIP != "" || !strings.Contains(rows[0].LastError, c.want) || rows[0].NextAttempt.IsZero() {
+				t.Errorf("row = %+v", rows[0])
+			}
+			rows = f.until(t, "back", func(rows []row) bool { return rows[0].State == "online" })
+			want := []row{{Port: f.first, State: "online", Location: ny, ExitIP: "203.0.113.1"}, {Port: f.first + 1, State: "online", Location: ny, ExitIP: "203.0.113.2"}}
+			if !slices.Equal(rows, want) {
+				t.Errorf("rows = %+v", rows)
+			}
+			if got, err := through("socks5", f.first, password); err != nil || got != "200 OK hello /page" {
+				t.Errorf("proxy: %q, %v", got, err)
+			}
+			if n := len(f.runs(t)); n != 3 {
+				t.Errorf("%d starts, want 3: the other Port must be left alone", n)
+			}
+		})
 	}
-	syscall.Kill(f.runs(t)[0].Pid, syscall.SIGKILL)
-	rows := f.until(t, "failed", func(rows []row) bool { return rows[0].State == "failed" })
-	if rows[0].ExitIP != "" || !strings.Contains(rows[0].LastError, "sing-box exited") {
-		t.Errorf("rows = %+v", rows)
+}
+
+// At the real speed, so that the Port stays in its back-off.
+func TestCommandsDuringBackoff(t *testing.T) {
+	t.Parallel()
+	f := newFarm(t, "PFARM_TEST_SPEED=1")
+	f.script(t, "203.0.113.1", "refused", "refused", "ok")
+	wantFailure(t, pfarm(t, f.dir, "add", ny), "refused the credentials")
+	number := strconv.Itoa(f.first)
+	wantFailure(t, pfarm(t, f.dir, "start", number), "refused the credentials") // tried now, not in 30 s
+	if table := ok(t, f, "ls"); !regexp.MustCompile(`retrying .* in (2|3)\ds .*refused the credentials`).MatchString(table) {
+		t.Errorf("ls = %s", table)
+	}
+	if got := ok(t, f, "start", number); !strings.Contains(got, "is online") {
+		t.Errorf("start = %q", got)
+	}
+
+	f.script(t, "203.0.113.2", "refused")
+	wantFailure(t, pfarm(t, f.dir, "add", ny), "refused the credentials")
+	before := time.Now()
+	ok(t, f, "stop", strconv.Itoa(f.first+1))
+	if took := time.Since(before); took > 5*time.Second {
+		t.Errorf("stop took %v", took)
+	}
+	wantRow(t, f.ls(t)[1], row{Port: f.first + 1, State: "stopped", Location: ny})
+	if n := len(f.running(t)); n != 1 {
+		t.Errorf("%d processes, want 1", n)
+	}
+	// Another one is left waiting: serve must end all the same, which newFarm checks.
+	wantFailure(t, pfarm(t, f.dir, "start", strconv.Itoa(f.first+1)), "refused the credentials")
+}
+
+// 300 times faster: an Exit IP lookup every 6 s.
+func TestExitIPCheckedAgain(t *testing.T) {
+	t.Parallel()
+	f := newFarm(t, "PFARM_TEST_SPEED=300")
+	f.breakExitIP("/first", `{"ip":"198.51.100.1"}`)
+	pfarm(t, f.dir, "add", ny) // may time out on a busy machine and retry
+	f.until(t, "online", func(rows []row) bool { return rows[0].ExitIP == "198.51.100.1" })
+	for _, path := range []string{"/second", "/third", "/first"} {
+		f.breakExitIP(path, "<html>")
+	}
+	seen := len(f.seen())
+	for deadline := time.Now().Add(patience); len(f.seen()) < seen+3; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no second lookup")
+		}
+	}
+	starts := len(f.runs(t))
+	time.Sleep(300 * time.Millisecond) // three more probes
+	// All services failed: still online, with the Exit IP known before.
+	wantRow(t, f.ls(t)[0], row{Port: f.first, State: "online", Location: ny, ExitIP: "198.51.100.1"})
+	f.breakExitIP("/first", `{"ip":"198.51.100.2"}`)
+	f.until(t, "updated", func(rows []row) bool { return rows[0].ExitIP == "198.51.100.2" })
+	if n := len(f.runs(t)); n != starts {
+		t.Errorf("%d new starts", n-starts)
 	}
 }
 

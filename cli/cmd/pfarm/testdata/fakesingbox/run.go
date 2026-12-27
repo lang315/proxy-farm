@@ -38,6 +38,8 @@ import (
 //	crash          exits with a fatal error that quotes the credentials
 //	blind          the tunnel is up, but Exit IP lookups fail
 //	dead           the tunnel is up and passes nothing
+//	drop           ok until the test creates the file "drop", then like dead
+//	reconnect      ... then the log says that the tunnel is up again
 //	stubborn       ok, but ignores SIGINT
 //	control-taken  another program has the port of the control API
 //	port-taken     another program has the Port number
@@ -120,12 +122,20 @@ func run() {
 		logf("ERROR", "endpoint/openvpn-client[%s]: authentication failed: terminal", f.Endpoints[0].Tag)
 	default:
 		for f.behaviour == "slow" {
-			if _, err := os.Stat(filepath.Join(f.dir, "go")); err == nil {
+			if f.exists("go") {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
 		logf("INFO", "endpoint/openvpn-client[%s]: tunnel established to %s:1194 over udp", f.Endpoints[0].Tag, server)
+		if f.behaviour == "reconnect" {
+			go func() {
+				for !f.exists("drop") {
+					time.Sleep(10 * time.Millisecond)
+				}
+				logf("INFO", "endpoint/openvpn-client[%s]: tunnel re-established to %s:1194 over udp", f.Endpoints[0].Tag, server)
+			}()
+		}
 	}
 	for range interrupted {
 		if f.behaviour != "stubborn" {
@@ -133,6 +143,14 @@ func run() {
 		}
 	}
 }
+
+func (f *fake) exists(name string) bool {
+	_, err := os.Stat(filepath.Join(f.dir, name))
+	return err == nil
+}
+
+// dead says whether the tunnel passes nothing.
+func (f *fake) dead() bool { return f.behaviour == "dead" || f.behaviour == "drop" && f.exists("drop") }
 
 // next records this run and returns its behaviour.
 func (f *fake) next(server string) string {
@@ -164,7 +182,7 @@ func (f *fake) control(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 	case r.URL.Path != "/proxies/"+f.Endpoints[0].Tag+"/delay" || r.URL.Query().Get("url") == "":
 		w.WriteHeader(http.StatusNotFound)
-	case f.behaviour == "dead":
+	case f.dead():
 		w.WriteHeader(http.StatusServiceUnavailable)
 	default:
 		io.WriteString(w, `{"delay":42}`)
@@ -178,7 +196,7 @@ func (f *fake) dial(address string) (net.Conn, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if f.behaviour == "dead" || f.behaviour == "blind" {
+	if f.dead() || f.behaviour == "blind" {
 		return nil, nil, errors.New("no route")
 	}
 	if ip := net.ParseIP(host); !strings.HasSuffix(host, ".test") && (ip == nil || !ip.IsLoopback()) {

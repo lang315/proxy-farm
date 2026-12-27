@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"github.com/lang315/proxy-farm/cli/internal/daemon"
 	"github.com/lang315/proxy-farm/cli/internal/rpc"
@@ -28,14 +29,15 @@ Commands:
   serve         run the main process that holds the Ports, in the foreground
   add <location> [-n N]
                 add one Port, or N, in the Location with this name and wait until
-                each is online or has failed; every Port gets its own Server;
+                each is online or has failed once; every Port gets its own Server;
                 exit code 1 if fewer than N are online; for the names see:
                 pfarm locations
-  ls [--json]   show every Port
+  ls [--json]   show every Port; one that is not online keeps retrying, after 30 s
+                at first and up to 30 minutes later on
   start <port number>|all
                 switch Ports on again and wait; a Port keeps its number, and its
-                Server unless another Port has taken it; exit code 1 if one of
-                them is not online afterwards
+                Server unless another Port has taken it; one that is retrying is
+                tried now; exit code 1 if one of them is not online afterwards
   stop <port number>|all
                 switch Ports off; they stay in the list
   rm <port number>|all
@@ -191,9 +193,13 @@ func ls(dir string, asJSON bool) error {
 		return json.NewEncoder(os.Stdout).Encode(ports)
 	}
 	table := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "PORT\tSTATE\tLOCATION\tEXIT IP\tLAST ERROR")
+	fmt.Fprintln(table, "PORT\tSTATE\tLOCATION\tEXIT IP\tNEXT ATTEMPT\tLAST ERROR")
 	for _, p := range ports {
-		fmt.Fprintf(table, "%d\t%s\t%s\t%s\t%s\n", p.Number, p.State, p.Location, p.ExitIP, p.LastError)
+		var next string
+		if !p.NextAttempt.IsZero() {
+			next = "in " + max(time.Until(p.NextAttempt), 0).Round(time.Second).String()
+		}
+		fmt.Fprintf(table, "%d\t%s\t%s\t%s\t%s\t%s\n", p.Number, p.State, p.Location, p.ExitIP, next, p.LastError)
 	}
 	return table.Flush()
 }

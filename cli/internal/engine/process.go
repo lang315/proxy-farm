@@ -18,14 +18,14 @@ const stopGrace = 6 * time.Second
 // Process is one running sing-box. It never exits by itself when a Server
 // refuses it or does not answer: the caller watches the channels and stops it.
 type Process struct {
-	cmd                        *exec.Cmd
-	established, refused, done chan struct{}
+	cmd                                     *exec.Cmd
+	established, refused, reconnected, done chan struct{}
 
 	// Written by the goroutine that reads the log, and safe to read after done.
-	up, denied bool
-	line       []byte
-	fatal      string
-	takenPort  int
+	up, denied, again bool
+	line              []byte
+	fatal             string
+	takenPort         int
 }
 
 // Start checks the config and runs `sing-box run` with it on standard input.
@@ -35,7 +35,8 @@ func Start(bin string, config []byte) (*Process, error) {
 	}
 	p := &Process{
 		cmd:         exec.Command(bin, "run", "-c", "stdin"),
-		established: make(chan struct{}), refused: make(chan struct{}), done: make(chan struct{}),
+		established: make(chan struct{}), refused: make(chan struct{}),
+		reconnected: make(chan struct{}), done: make(chan struct{}),
 	}
 	p.cmd.Env = []string{} // nothing of serve's environment concerns it
 	p.cmd.Stdin = bytes.NewReader(config)
@@ -58,6 +59,10 @@ func (p *Process) Established() <-chan struct{} { return p.established }
 
 // Refused is closed when the Server rejects the credentials.
 func (p *Process) Refused() <-chan struct{} { return p.refused }
+
+// Reconnected is closed when the tunnel had ended and sing-box brought it up
+// again. It does so as often as once a second, which no attempt token pays for.
+func (p *Process) Reconnected() <-chan struct{} { return p.reconnected }
 
 // Done is closed when the process has exited.
 func (p *Process) Done() <-chan struct{} { return p.done }
@@ -104,8 +109,9 @@ func (p *Process) Write(data []byte) (int, error) {
 
 var bindError = regexp.MustCompile(`listen tcp\d?\s+\S*:(\d+):\s*bind:\s*address already in use`)
 
-// read takes the signals of desktop spec §6.4 from a log line. The log also
-// names every site the user visits, so only a fatal line is kept.
+// read takes the signals of desktop spec §6.4 from a log line, and "tunnel
+// re-established to", which sing-box 1.14.2 writes for each later session. The
+// log also names every site the user visits, so only a fatal line is kept.
 func (p *Process) read(raw []byte) {
 	line := redact.String(string(raw))
 	switch {
@@ -118,6 +124,11 @@ func (p *Process) read(raw []byte) {
 		if !p.up {
 			p.up = true
 			close(p.established)
+		}
+	case strings.Contains(line, "tunnel re-established to"):
+		if !p.again {
+			p.again = true
+			close(p.reconnected)
 		}
 	case strings.Contains(line, "FATAL") || strings.HasPrefix(line, "panic:"):
 		p.fatal = strings.TrimSpace(line)

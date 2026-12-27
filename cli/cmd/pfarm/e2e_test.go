@@ -35,7 +35,7 @@ func TestServeAnswersLsAndStopsOnSignal(t *testing.T) {
 			s := startServe(t, command(dir, "serve"))
 
 			table := pfarm(t, dir, "ls")
-			if got := strings.Fields(table.stdout); table.code != 0 || strings.Join(got, " ") != "PORT STATE LOCATION EXIT IP LAST ERROR" {
+			if got := strings.Fields(table.stdout); table.code != 0 || strings.Join(got, " ") != "PORT STATE LOCATION EXIT IP NEXT ATTEMPT LAST ERROR" {
 				t.Errorf("ls = %+v", table)
 			}
 			list := pfarm(t, dir, "ls", "--json")
