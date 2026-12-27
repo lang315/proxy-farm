@@ -43,6 +43,10 @@ Commands:
                 switch Ports off; they stay in the list
   rm <port number>|all
                 switch Ports off and remove them
+  rotate <port number> [--json]
+                change the IP: move the Port to another Server of its Location
+                and print the old and new Exit IP; exit code 1 if the change is
+                not confirmed; with no other free Server the Port is left as is
   export [--json] [--host <name or address>]
                 print socks5://user:password@host:port for every switched-on
                 Port, stopped ones left out; host is what serve listens on, or
@@ -113,7 +117,7 @@ func run(args []string) error {
 	case "add":
 		flags.IntVar(&count, "n", 1, "")
 	case "login", "logout", "start", "stop", "rm":
-	case "ls", "locations", "export":
+	case "ls", "locations", "export", "rotate":
 		flags.BoolVar(&asJSON, "json", false, "print JSON")
 		if command == "export" {
 			flags.StringVar(&host, "host", "", "")
@@ -122,7 +126,7 @@ func run(args []string) error {
 		return errUsage
 	}
 	flags.Usage = func() {}
-	takesArgument := slices.Contains([]string{"locations", "add", "start", "stop", "rm"}, command)
+	takesArgument := slices.Contains([]string{"locations", "add", "start", "stop", "rm", "rotate"}, command)
 	err := flags.Parse(args[1:])
 	if err == nil && takesArgument && flags.NArg() > 0 {
 		// Flag parsing stops at the argument; flags may follow it too.
@@ -151,8 +155,11 @@ func run(args []string) error {
 		if argument == "" || count < 1 {
 			return errUsage
 		}
-	case "start", "stop", "rm":
+	case "start", "stop", "rm", "rotate":
 		if argument == "all" {
+			if command == "rotate" {
+				return errors.New("rotate takes one Port number; rotate the Ports one at a time")
+			}
 			selection.All = true
 		} else if selection.Number, err = strconv.Atoi(argument); err != nil || selection.Number < 1 {
 			return errUsage
@@ -179,6 +186,8 @@ func run(args []string) error {
 		return halt(dir, "stop", "stopped", selection)
 	case "rm":
 		return halt(dir, "rm", "removed", selection)
+	case "rotate":
+		return rotate(dir, selection.Number, asJSON)
 	case "export":
 		return export(dir, host, asJSON)
 	}

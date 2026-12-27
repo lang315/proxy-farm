@@ -113,7 +113,7 @@ pfarm rm 31001      # remove
 pfarm stop all      # start, stop and rm accept "all"
 ```
 
-`ls`, `locations` and `export` take `--json`.
+`ls`, `locations`, `export` and `rotate` take `--json`.
 
 ## Restarts
 
@@ -140,9 +140,17 @@ sing-box at once.
 pfarm rotate 31001
 ```
 
-`rotate` moves a Port to another Server of the same Location. It returns once the new
-exit IP is confirmed and prints the old and the new one. If there is no other free
-Server, the Port keeps its connection and the command fails.
+`rotate` moves a Port to another Server of the same Location, going round all of them in
+turn. It returns once the new exit IP is confirmed and prints the old and the new one;
+`--json` prints them as `oldExitIp` and `exitIp`. The Port keeps its number. It takes one
+Port at a time, not `all`, and the Port must be switched on.
+
+If there is no other free Server, `pfarm` asks HMA for new ones once. If there is still
+none, the Port keeps its connection and the command fails. The command also exits with
+code 1, saying why, if the Port does not come up on its new Server (it then keeps
+retrying by itself and may move on; see `pfarm ls`), or if the new exit IP is the old one
+or either of them could not be looked up. A rotation counts against the same limit on
+connection attempts as everything else; while it waits for that, it says so.
 
 To change the IP every 30 minutes, add this with `crontab -e`, as the user that runs
 `pfarm serve`:

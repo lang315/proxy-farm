@@ -86,6 +86,7 @@ func Run(ctx, hurry context.Context, dir string, sb singbox.Source, listen strin
 	rpc.Handle(mux, "start", p.start)
 	rpc.Handle(mux, "stop", p.stop)
 	rpc.Handle(mux, "rm", p.remove)
+	rpc.Handle(mux, "rotate", p.rotate)
 	rpc.Handle(mux, "export", p.export)
 	if listen != DefaultListen {
 		log.Printf("warning: the proxies accept connections from other machines (--listen %s); SOCKS5 and HTTP send the proxy password unencrypted: use a firewall or an SSH tunnel", listen)
