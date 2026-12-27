@@ -145,11 +145,13 @@ func TestNewServerDeadAfterOneFailure(t *testing.T) {
 		if got := n.state().Ports[0].Server; got != "s1" {
 			t.Errorf("it moved to %s before its back-off ended", got)
 		}
-		time.Sleep(45 * time.Minute) // 7 failures; the next try is up to 6 minutes away
+		// With jitter the 7th failure comes after 2142 to 2898 s, the next try after
+		// 3678 s at the earliest.
+		time.Sleep(52 * time.Minute)
 		// The walk goes at the pace of the back-off: 30 s, 1, 2, 4, 8 and 16 minutes.
 		n.want(t, "all dead", 1, "s1 s2 s3 s3 s3 s3 s3", stateRetrying, "no other usable Server is free, so the same one is next")
 		// Dead marks end after 2 hours.
-		time.Sleep(75 * time.Minute)
+		time.Sleep(68 * time.Minute)
 		n.fail(nil, "s1")
 		time.Sleep(time.Hour)
 		synctest.Wait()
