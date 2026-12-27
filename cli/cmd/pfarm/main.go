@@ -1,0 +1,121 @@
+// Command pfarm runs Proxy Farm headless: `serve` holds the Ports, every other
+// command asks it over a Unix socket.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"runtime"
+	"syscall"
+	"text/tabwriter"
+
+	"github.com/lang315/proxy-farm/cli/internal/daemon"
+	"github.com/lang315/proxy-farm/cli/internal/rpc"
+	"github.com/lang315/proxy-farm/cli/internal/store"
+)
+
+const usage = `Usage: pfarm <command>
+
+Commands:
+  serve         run the main process that holds the Ports, in the foreground
+  ls [--json]   show every Port
+  help          show this text
+
+Environment:
+  PFARM_STATE_DIR   state directory to use instead of the per-user default
+`
+
+var errUsage = errors.New("usage")
+
+func main() {
+	err := run(os.Args[1:])
+	switch {
+	case errors.Is(err, errUsage):
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "pfarm:", err)
+		os.Exit(1)
+	}
+}
+
+func checkPlatform(goos, goarch string) error {
+	if (goos == "linux" || goos == "darwin") && (goarch == "amd64" || goarch == "arm64") {
+		return nil
+	}
+	return fmt.Errorf("%s/%s is not supported; pfarm runs on linux and darwin, amd64 and arm64", goos, goarch)
+}
+
+func run(args []string) error {
+	if err := checkPlatform(runtime.GOOS, runtime.GOARCH); err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		return errUsage
+	}
+	command := args[0]
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	var asJSON bool
+	switch command {
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+		return nil
+	case "serve":
+	case "ls":
+		flags.BoolVar(&asJSON, "json", false, "print JSON")
+	default:
+		return errUsage
+	}
+	flags.Usage = func() {}
+	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+		fmt.Print(usage)
+		return nil
+	} else if err != nil || flags.NArg() > 0 {
+		return errUsage
+	}
+	dir, err := store.Dir()
+	if err != nil {
+		return err
+	}
+	if command == "serve" {
+		return serve(dir)
+	}
+	return ls(dir, asJSON)
+}
+
+func serve(dir string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	context.AfterFunc(ctx, stop) // a second signal kills at once
+	return daemon.Run(ctx, dir)
+}
+
+// call sends a command to serve.
+func call(dir, name string, in, out any) error {
+	err := rpc.Call(context.Background(), store.SocketPath(dir), name, in, out)
+	if errors.Is(err, rpc.ErrNotRunning) {
+		return fmt.Errorf("%w (state directory %s); start it with: pfarm serve", err, dir)
+	}
+	return err
+}
+
+func ls(dir string, asJSON bool) error {
+	var ports []daemon.Port
+	if err := call(dir, "ls", struct{}{}, &ports); err != nil {
+		return err
+	}
+	if asJSON {
+		return json.NewEncoder(os.Stdout).Encode(ports)
+	}
+	table := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "PORT\tSTATE\tLOCATION\tEXIT IP\tLAST ERROR")
+	for _, p := range ports {
+		fmt.Fprintf(table, "%d\t%s\t%s\t%s\t%s\n", p.Number, p.State, p.Location, p.ExitIP, p.LastError)
+	}
+	return table.Flush()
+}

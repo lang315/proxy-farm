@@ -9,6 +9,7 @@ Proxy Farm is an Electron desktop app (macOS, Windows) that turns one VPN subscr
 ## Repo map
 
 - `app/` is the product. Almost all work happens here.
+- `cli/` is `pfarm`, the headless CLI for Linux and macOS, a separate Go module that shares no code or data with `app/`.
 - `site/` is the Astro marketing site, deployed to Cloudflare Workers. See `site/README.md`.
 - `manager/`, `node/`, `tools/`, `run.sh`, `docker-compose.yml` are the v1 Docker edition. It is no longer developed; do not change it unless asked.
 - `docs/superpowers/specs/2026-10-07-desktop-app-design.md` is the design spec. Code comments cite it as `spec §N`; read the cited section before changing that code.
@@ -42,6 +43,16 @@ pnpm make                  # installers for the current platform
 - `pnpm e2e:hma` and `pnpm scan:zoog-servers` hit live provider servers. They are maintainer jobs: never run them unless the user asks.
 - There is no CI. Releases are built on the maintainer's machine with `app/scripts/local-release.sh` (macOS) and `local-release.ps1` (Windows). Do not run them unless asked.
 - Vitest runs `src/renderer/**` tests in jsdom and everything else in node (`app/vitest.config.ts`).
+
+### pfarm (`cli/`)
+
+Run from `cli/`. Requires Go 1.27.
+
+```bash
+go build ./cmd/pfarm       # build the binary
+go test -race ./...        # unit and end-to-end tests: hermetic, no network
+go vet ./... && gofmt -l . # gofmt must print nothing
+```
 
 ## Architecture
 

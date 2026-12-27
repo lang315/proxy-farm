@@ -1,0 +1,122 @@
+// Package store owns the state directory: where it is, who may use it, and the
+// files in it.
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+)
+
+// Version is the schema version of state.json. Changing the shape of State
+// needs a higher number and a migration in Load.
+const Version = 1
+
+type State struct {
+	Version int `json:"version"`
+}
+
+// Dir is PFARM_STATE_DIR, or the per-user default of the platform.
+func Dir() (string, error) {
+	if dir := os.Getenv("PFARM_STATE_DIR"); dir != "" {
+		// serve and the other commands may run from different directories.
+		return filepath.Abs(dir)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "Application Support", "pfarm"), nil
+	}
+	if base := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(base) {
+		return filepath.Join(base, "pfarm"), nil
+	}
+	return filepath.Join(home, ".local", "state", "pfarm"), nil
+}
+
+func SocketPath(dir string) string { return filepath.Join(dir, "pfarm.sock") }
+
+// Prepare creates dir for its owner only. An existing directory that others can
+// enter is refused rather than changed: it may be one like /tmp that the user
+// named by mistake.
+func Prepare(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if mode := info.Mode().Perm(); mode&0o077 != 0 {
+		return fmt.Errorf("state directory %s is open to other users (mode %04o); run: chmod 700 %q", dir, mode, dir)
+	}
+	return nil
+}
+
+// Load reads state.json. A file it does not understand is an error and is never
+// rewritten.
+func Load(dir string) (State, error) {
+	path := filepath.Join(dir, "state.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return State{Version: Version}, nil
+	}
+	if err != nil {
+		return State{}, err
+	}
+	var s State
+	// The version is checked first: a newer schema may not decode into State.
+	var head struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return s, fmt.Errorf("%s is not valid (%w); the file was left untouched", path, err)
+	}
+	if head.Version != Version {
+		return s, fmt.Errorf("%s has version %d, this pfarm reads version %d; the file was left untouched", path, head.Version, Version)
+	}
+	if err := json.Unmarshal(data, &s); err != nil {
+		return s, fmt.Errorf("%s is not valid (%w); the file was left untouched", path, err)
+	}
+	return s, nil
+}
+
+func Save(dir string, s State) error {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	return WriteFile(filepath.Join(dir, "state.json"), data)
+}
+
+// WriteFile atomically replaces path with a file only its owner can read: after
+// a crash it holds either the old content or the new.
+func WriteFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp") // mode 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // fails harmlessly after the rename
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	// Persist the rename itself.
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
