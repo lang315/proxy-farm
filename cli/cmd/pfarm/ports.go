@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
+	"regexp"
 
 	"github.com/lang315/proxy-farm/cli/internal/daemon"
 )
@@ -48,6 +50,16 @@ func start(dir string, selection daemon.Selection) error {
 	return report(ports)
 }
 
+// hostPattern is a host name or an IPv4 address: what can stand in a URL as is.
+var hostPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+func checkHost(host string) error {
+	if _, err := netip.ParseAddr(host); err == nil || host == "" || hostPattern.MatchString(host) {
+		return nil
+	}
+	return fmt.Errorf("--host %q is not a host name or an IP address; give it without scheme and port", host)
+}
+
 // halt is stop and rm.
 func halt(dir, command, done string, selection daemon.Selection) error {
 	var numbers []int
@@ -63,9 +75,9 @@ func halt(dir, command, done string, selection daemon.Selection) error {
 	return nil
 }
 
-func export(dir string, asJSON bool) error {
+func export(dir, host string, asJSON bool) error {
 	var proxies []daemon.Proxy
-	if err := call(dir, "export", struct{}{}, &proxies); err != nil {
+	if err := call(dir, "export", daemon.ExportRequest{Host: host}, &proxies); err != nil {
 		return err
 	}
 	if asJSON {

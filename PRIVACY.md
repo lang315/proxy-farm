@@ -161,6 +161,10 @@ sites you visit, is not stored or shown, except for the line that explains a fat
 | `https://1.1.1.1` (Cloudflare DNS over HTTPS) | While a Port is used, and for the two rows above | Resolve the names requested through the proxy | The Exit IP, not yours, and those names |
 | `https://github.com/SagerNet/sing-box/releases/download/v1.14.2/…`, which redirects to GitHub's download servers (`*.githubusercontent.com`) | On the first `pfarm serve`, and again only if the stored copy is gone or no longer matches its checksum. Never with `pfarm serve --sing-box <path>` | Download the official sing-box release, checked against a SHA-256 built into `pfarm` and kept in the state directory | Your real IP and the platform of the archive |
 
+**Incoming connections.** The proxies listen on `127.0.0.1` unless you start
+`pfarm serve --listen 0.0.0.0`; then other machines that can reach yours can use them with
+the proxy password, which SOCKS5/HTTP sends unencrypted.
+
 As the desktop app does, `pfarm` identifies itself to these services as the HMA Windows
 app.
 

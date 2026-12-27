@@ -89,9 +89,31 @@ func askExitIP(ctx context.Context, client *http.Client, service string) (string
 	return ip.String(), nil
 }
 
-// PortFree reports whether nothing listens on the port. All three addresses
-// are tried: with a foreign listener on the wildcard address, listening on
-// 127.0.0.1 succeeds without any error (desktop spec §6.2).
+// CheckListen says whether the proxies may listen on address: this machine only,
+// or every IPv4 address of it. Either way the probes reach them on 127.0.0.1.
+func CheckListen(address string) error {
+	if address == "127.0.0.1" || address == "0.0.0.0" {
+		return nil
+	}
+	return fmt.Errorf("cannot listen on %q: use 127.0.0.1 (this machine only) or 0.0.0.0 (every IPv4 address of it); host names, single interface addresses and IPv6 are not supported", address)
+}
+
+// Addresses lists the IPv4 addresses of the network interfaces, without loopback
+// and link-local ones, in the system's order.
+func Addresses() []string {
+	all, _ := net.InterfaceAddrs() // on an error there are none
+	var found []string
+	for _, a := range all {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && n.IP.IsGlobalUnicast() {
+			found = append(found, n.IP.String())
+		}
+	}
+	return found
+}
+
+// PortFree reports whether nothing listens on the port. Every address is tried:
+// with a foreign listener on one of them, listening on another or on the
+// wildcard can succeed without any error (desktop spec §6.2).
 func PortFree(port int) bool {
 	// Not plain "tcp": Go would turn 0.0.0.0 into the IPv6 wildcard address.
 	for _, a := range [][2]string{{"tcp4", "127.0.0.1"}, {"tcp4", "0.0.0.0"}, {"tcp6", "::"}} {
@@ -99,6 +121,14 @@ func PortFree(port int) bool {
 		if err == nil {
 			l.Close()
 		} else if a[0] != "tcp6" || errors.Is(err, syscall.EADDRINUSE) { // there may be no IPv6
+			return false
+		}
+	}
+	for _, a := range Addresses() {
+		l, err := net.Listen("tcp4", net.JoinHostPort(a, strconv.Itoa(port)))
+		if err == nil {
+			l.Close()
+		} else if errors.Is(err, syscall.EADDRINUSE) { // the address may have just gone
 			return false
 		}
 	}
