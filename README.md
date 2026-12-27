@@ -2,8 +2,8 @@
 
 **English** · [Tiếng Việt](README.vi.md)
 
-[![License: MIT](https://img.shields.io/github/license/huuhoa143/proxy-farm)](LICENSE)
-[![Latest release](https://img.shields.io/github/v/release/huuhoa143/proxy-farm?include_prereleases&sort=semver)](https://github.com/huuhoa143/proxy-farm/releases)
+[![License: MIT](https://img.shields.io/github/license/lang315/proxy-farm)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/lang315/proxy-farm?include_prereleases&sort=semver)](https://github.com/lang315/proxy-farm/releases)
 ![Platforms: macOS | Windows](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-lightgrey)
 
 Proxy Farm is a desktop app that turns your own VPN subscription into many local
@@ -75,7 +75,7 @@ Many simultaneous tunnels on one account can trigger a provider's abuse detectio
 ## Install
 
 Download the latest build from
-[GitHub Releases](https://github.com/huuhoa143/proxy-farm/releases).
+[GitHub Releases](https://github.com/lang315/proxy-farm/releases).
 
 - **macOS 12 or later** (Apple silicon or Intel): open the `.dmg` and drag Proxy Farm to
   Applications. Run it from Applications, not from the disk image, or it cannot update
@@ -150,14 +150,14 @@ After that, `pnpm dev` runs the app without the download step. See
 
 ## Support
 
-Ask questions in [GitHub Discussions](https://github.com/huuhoa143/proxy-farm/discussions)
-and report bugs in [Issues](https://github.com/huuhoa143/proxy-farm/issues). See
+Ask questions in [GitHub Discussions](https://github.com/lang315/proxy-farm/discussions)
+and report bugs in [Issues](https://github.com/lang315/proxy-farm/issues). See
 [SUPPORT.md](SUPPORT.md) for what to include and what never to post.
 
 ## Security
 
 Do not report vulnerabilities in public issues. Use
-[private vulnerability reporting](https://github.com/huuhoa143/proxy-farm/security/advisories/new).
+[private vulnerability reporting](https://github.com/lang315/proxy-farm/security/advisories/new).
 See [SECURITY.md](SECURITY.md).
 
 ## Privacy

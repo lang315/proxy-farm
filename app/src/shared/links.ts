@@ -6,7 +6,7 @@
  * for bugs, private Security Advisories for vulnerabilities). There is no email.
  */
 
-export const REPO_OWNER = 'huuhoa143';
+export const REPO_OWNER = 'lang315';
 export const REPO_NAME = 'proxy-farm';
 export const REPO_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}`;
 
@@ -51,10 +51,10 @@ const REPO_PATH = `/${REPO_OWNER}/${REPO_NAME}`;
 
 /**
  * The only URLs the app ever hands to the OS browser: https pages of this project's
- * GitHub repository (`https://github.com/huuhoa143/proxy-farm` and anything under it),
+ * GitHub repository (`https://github.com/lang315/proxy-farm` and anything under it),
  * and the exact `PROVIDER_LINKS` pages. The URL is parsed first, so dot-segments
- * (`/huuhoa143/proxy-farm/../x`), userinfo (`https://github.com@evil.example/…`), other
- * hosts, other ports, and look-alike prefixes (`/huuhoa143/proxy-farm-evil`) are all
+ * (`/lang315/proxy-farm/../x`), userinfo (`https://github.com@evil.example/…`), other
+ * hosts, other ports, and look-alike prefixes (`/lang315/proxy-farm-evil`) are all
  * rejected.
  */
 export function isAllowedExternalUrl(raw: string): boolean {

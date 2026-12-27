@@ -48,7 +48,7 @@
 #                        PROXYFARM_NOTARIZE_PROFILE, e.g. a profile shared
 #                        with another app of the same team)
 #
-# GH_TOKEN auto-derived from `gh auth token -u huuhoa143` when unset.
+# GH_TOKEN auto-derived from `gh auth token -u lang315` when unset.
 
 set -euo pipefail
 
@@ -92,7 +92,7 @@ NOTARIZE_PROFILE="${PROXYFARM_NOTARIZE_PROFILE:-PROXYFARM_NOTARIZE}"
 ENTITLEMENTS="$ROOT/entitlements.plist"
 SINGBOX_ENTITLEMENTS="$ROOT/entitlements.singbox.plist"
 PRODUCT_SLUG="ProxyFarm"
-GH_REPO="huuhoa143/proxy-farm"
+GH_REPO="lang315/proxy-farm"
 
 # ─── Cleanup trap ───────────────────────────────────────────────────────
 cleanup_release() {

@@ -37,7 +37,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement: the project maintainer, [@huuhoa143](https://github.com/huuhoa143), through GitHub. To report privately, open a [private security advisory](https://github.com/huuhoa143/proxy-farm/security/advisories/new) and mark it as a Code of Conduct report, or ask in a [discussion](https://github.com/huuhoa143/proxy-farm/discussions) for a private channel without including details. All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement: the project maintainer, [@lang315](https://github.com/lang315), through GitHub. To report privately, open a [private security advisory](https://github.com/lang315/proxy-farm/security/advisories/new) and mark it as a Code of Conduct report, or ask in a [discussion](https://github.com/lang315/proxy-farm/discussions) for a private channel without including details. All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 

@@ -18,7 +18,7 @@ This repo (`origin`, `lang315/proxy-farm`) is a fork developed independently of 
 
 - **Never open a pull request against, or push to, `upstream`.** Pull requests go to `main` on the fork.
 - In a fresh clone `gh` can default to upstream, so always name the fork: `gh pr create -R lang315/proxy-farm --base main`.
-- The code still points at upstream: the update feed (`app/forge.config.ts`, `app/src/main/bootstrap/updater.ts`), `REPO_OWNER` in `app/src/shared/links.ts`, the release scripts (`GH_REPO`) and `site/src/data/`. Do not release from this fork until they are changed: the release scripts target upstream, and installed apps would update from upstream's releases.
+- The update feed, in-app links and release scripts point at the fork. Two things still belong to upstream's owner: `SIGN_IDENTITY` in the macOS release scripts (their Apple certificate), and the domain, demo video and LingoReup branding in `site/`. Do not release for macOS or deploy the site until the user supplies their own.
 
 ## Commands
 

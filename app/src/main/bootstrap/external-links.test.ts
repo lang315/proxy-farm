@@ -6,8 +6,8 @@ describe('external link allowlist', () => {
   it('allows every link the app itself shows', () => {
     for (const url of Object.values(LINKS)) expect(isAllowedExternalUrl(url), url).toBe(true);
     // The updater's manual-download fallback.
-    expect(isAllowedExternalUrl('https://github.com/huuhoa143/proxy-farm/releases/latest')).toBe(true);
-    expect(isAllowedExternalUrl('https://github.com/huuhoa143/proxy-farm')).toBe(true);
+    expect(isAllowedExternalUrl('https://github.com/lang315/proxy-farm/releases/latest')).toBe(true);
+    expect(isAllowedExternalUrl('https://github.com/lang315/proxy-farm')).toBe(true);
   });
 
   it('allows the provider account pages the credential guides open, exactly', () => {
@@ -27,20 +27,20 @@ describe('external link allowlist', () => {
   });
 
   it.each([
-    ['plain http', 'http://github.com/huuhoa143/proxy-farm'],
-    ['another repo', 'https://github.com/huuhoa143/other'],
-    ['a look-alike repo name', 'https://github.com/huuhoa143/proxy-farm-evil'],
-    ['another host', 'https://evil.example/huuhoa143/proxy-farm'],
-    ['a subdomain', 'https://gist.github.com/huuhoa143/proxy-farm'],
-    ['a host suffix', 'https://github.com.evil.example/huuhoa143/proxy-farm'],
-    ['userinfo tricks', 'https://github.com@evil.example/huuhoa143/proxy-farm'],
-    ['credentials on github', 'https://user:pass@github.com/huuhoa143/proxy-farm'],
-    ['a non-default port', 'https://github.com:8443/huuhoa143/proxy-farm'],
-    ['dot-segments out of the repo', 'https://github.com/huuhoa143/proxy-farm/../../evil/repo'],
-    ['encoded dot-segments', 'https://github.com/huuhoa143/proxy-farm/%2e%2e/%2e%2e/evil'],
+    ['plain http', 'http://github.com/lang315/proxy-farm'],
+    ['another repo', 'https://github.com/lang315/other'],
+    ['a look-alike repo name', 'https://github.com/lang315/proxy-farm-evil'],
+    ['another host', 'https://evil.example/lang315/proxy-farm'],
+    ['a subdomain', 'https://gist.github.com/lang315/proxy-farm'],
+    ['a host suffix', 'https://github.com.evil.example/lang315/proxy-farm'],
+    ['userinfo tricks', 'https://github.com@evil.example/lang315/proxy-farm'],
+    ['credentials on github', 'https://user:pass@github.com/lang315/proxy-farm'],
+    ['a non-default port', 'https://github.com:8443/lang315/proxy-farm'],
+    ['dot-segments out of the repo', 'https://github.com/lang315/proxy-farm/../../evil/repo'],
+    ['encoded dot-segments', 'https://github.com/lang315/proxy-farm/%2e%2e/%2e%2e/evil'],
     ['file scheme', 'file:///etc/passwd'],
     ['javascript scheme', 'javascript:alert(1)'],
-    ['a custom scheme', 'smb://github.com/huuhoa143/proxy-farm'],
+    ['a custom scheme', 'smb://github.com/lang315/proxy-farm'],
     ['garbage', 'not a url'],
     ['empty', ''],
   ])('rejects %s', (_label, url) => {

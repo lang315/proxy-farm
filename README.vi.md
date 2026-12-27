@@ -2,8 +2,8 @@
 
 [English](README.md) · **Tiếng Việt**
 
-[![License: MIT](https://img.shields.io/github/license/huuhoa143/proxy-farm)](LICENSE)
-[![Latest release](https://img.shields.io/github/v/release/huuhoa143/proxy-farm?include_prereleases&sort=semver)](https://github.com/huuhoa143/proxy-farm/releases)
+[![License: MIT](https://img.shields.io/github/license/lang315/proxy-farm)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/lang315/proxy-farm?include_prereleases&sort=semver)](https://github.com/lang315/proxy-farm/releases)
 ![Platforms: macOS | Windows](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-lightgrey)
 
 Proxy Farm là ứng dụng desktop biến gói VPN của chính bạn thành nhiều cổng proxy
@@ -77,7 +77,7 @@ một tài khoản có thể kích hoạt cơ chế chống lạm dụng của n
 ## Cài đặt
 
 Tải bản mới nhất ở
-[GitHub Releases](https://github.com/huuhoa143/proxy-farm/releases).
+[GitHub Releases](https://github.com/lang315/proxy-farm/releases).
 
 - **macOS 12 trở lên** (Apple silicon hoặc Intel): mở file `.dmg` rồi kéo Proxy Farm vào
   Applications. Hãy chạy app từ Applications, không chạy từ ổ đĩa ảnh, nếu không app
@@ -155,14 +155,14 @@ Anh) để biết cấu trúc dự án.
 
 ## Hỗ trợ
 
-Đặt câu hỏi ở [GitHub Discussions](https://github.com/huuhoa143/proxy-farm/discussions)
-và báo lỗi ở [Issues](https://github.com/huuhoa143/proxy-farm/issues). Xem
+Đặt câu hỏi ở [GitHub Discussions](https://github.com/lang315/proxy-farm/discussions)
+và báo lỗi ở [Issues](https://github.com/lang315/proxy-farm/issues). Xem
 [SUPPORT.md](SUPPORT.md) để biết cần gửi kèm gì và những gì tuyệt đối không được đăng.
 
 ## Bảo mật
 
 Đừng báo lỗ hổng bảo mật trong issue công khai. Hãy dùng
-[báo cáo lỗ hổng riêng tư](https://github.com/huuhoa143/proxy-farm/security/advisories/new).
+[báo cáo lỗ hổng riêng tư](https://github.com/lang315/proxy-farm/security/advisories/new).
 Xem [SECURITY.md](SECURITY.md).
 
 ## Quyền riêng tư

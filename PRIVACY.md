@@ -81,7 +81,7 @@ The app makes these connections. Nothing else is contacted.
 | `https://www.gstatic.com/generate_204` | Every 30 s per running port | Check the tunnel works | The tunnel's exit IP, not yours |
 | `https://api.ipify.org`, `https://ifconfig.co/json`, `https://ipinfo.io/json` | After each port start, on Change IP and when you test a port; tried in that order until one answers with a country | Learn the exit IP and its country | The tunnel's exit IP, not yours |
 | `https://speed.cloudflare.com/__down` | Only when you run a speed test | Measure download speed | The tunnel's exit IP, not yours |
-| GitHub Releases of `huuhoa143/proxy-farm` | On start and once a day if "Check for updates automatically" is on (default), or when you click "Check for updates" | Check for and download updates | Your real IP and the app version |
+| GitHub Releases of `lang315/proxy-farm` | On start and once a day if "Check for updates automatically" is on (default), or when you click "Check for updates" | Check for and download updates | Your real IP and the app version |
 
 The connectivity, exit-IP and speed checks go **through the tunnel**, so those services
 see the VPN exit IP, not your own. The Surfshark list and DNS lookups go directly from
@@ -125,4 +125,4 @@ does not share any data with them beyond what those connections carry.
 ## Changes and contact
 
 Changes to this policy are recorded in this file's git history. Questions:
-[GitHub Discussions](https://github.com/huuhoa143/proxy-farm/discussions).
+[GitHub Discussions](https://github.com/lang315/proxy-farm/discussions).

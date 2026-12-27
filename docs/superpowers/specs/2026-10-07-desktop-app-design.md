@@ -515,7 +515,7 @@ proxy-farm/
   5. Smoke-launch.
   6. ZIP + DMG (notarized and stapled).
   7. `latest-mac.yml`.
-  8. `gh release` on `huuhoa143/proxy-farm`, with the sing-box source tarball attached.
+  8. `gh release` on `lang315/proxy-farm`, with the sing-box source tarball attached.
 - **x64 Mac** — via the `release-with-x64.sh` wrapper, which writes a dual-arch `latest-mac.yml` (arm64 first).
 - **Minimum macOS 12** (Go 1.26 floor for sing-box).
 - **App translocation**: if launched from the DMG or a translocated path, prompt the user to move the app to Applications (updates fail otherwise).

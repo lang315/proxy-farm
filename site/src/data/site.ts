@@ -1,6 +1,6 @@
 export const SITE_URL = 'https://proxyfarm.lingoreup.com';
 
-const REPO = 'https://github.com/huuhoa143/proxy-farm';
+const REPO = 'https://github.com/lang315/proxy-farm';
 
 export const links = {
   repo: REPO,

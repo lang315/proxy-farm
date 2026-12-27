@@ -127,7 +127,7 @@ export interface UpdaterService {
 }
 
 const DEFAULT_RELEASES_URL = (() => {
-  const owner = process.env.UPDATER_REPO_OWNER || 'huuhoa143';
+  const owner = process.env.UPDATER_REPO_OWNER || 'lang315';
   const repo = process.env.UPDATER_REPO_NAME || 'proxy-farm';
   return `https://github.com/${owner}/${repo}/releases/latest`;
 })();

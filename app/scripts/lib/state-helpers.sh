@@ -78,7 +78,7 @@ state_is_done() {
 state_cleanup() { rm -f "$(state_path)"; }
 
 # ─── GH token auto-derive ──────────────────────────────────────────────
-# The release repo (huuhoa143/proxy-farm) is owned by huuhoa143 while the
+# The release repo (lang315/proxy-farm) is owned by lang315 while the
 # shell env sometimes carries a GITHUB_TOKEN for a different account.
 # Pull the correct token from the gh CLI keyring.
 
@@ -88,7 +88,7 @@ ensure_gh_token() {
     return 0
   fi
   command -v gh >/dev/null || return 1
-  local user="${GH_USER:-huuhoa143}"
+  local user="${GH_USER:-lang315}"
   local token
   token="$(gh auth token -u "$user" 2>/dev/null || true)"
   [[ -n "$token" ]] || { warn "Could not derive GH_TOKEN for '$user'"; return 1; }
