@@ -16,6 +16,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"github.com/lang315/proxy-farm/cli/internal/redact"
 )
 
 // ErrNotRunning means nothing is listening on the socket.
@@ -70,7 +72,7 @@ func Handle[In, Out any](mux *http.ServeMux, name string, fn func(context.Contex
 		}
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
-			json.NewEncoder(w).Encode(failure{err.Error()})
+			json.NewEncoder(w).Encode(failure{redact.String(err.Error())})
 			return
 		}
 		json.NewEncoder(w).Encode(out)

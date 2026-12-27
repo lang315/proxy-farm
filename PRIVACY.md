@@ -1,6 +1,7 @@
 # Privacy policy
 
-Last updated: 2026-10-24. Applies to the Proxy Farm desktop app (macOS and Windows).
+Last updated: 2026-12-27. Applies to the Proxy Farm desktop app (macOS and Windows); the
+`pfarm` command-line program is covered in [its own section](#pfarm-command-line).
 
 ## Summary
 
@@ -121,6 +122,41 @@ Access.
 Your VPN provider, HMA/Avast (NLOK), GitHub, Google, Cloudflare, ipify, ifconfig.co and
 ipinfo.io have their own privacy policies, which apply to the connections above. Proxy Farm
 does not share any data with them beyond what those connections carry.
+
+## pfarm (command line)
+
+`pfarm` is a separate program for Linux and macOS. It shares no data with the desktop app
+and collects nothing either.
+
+**What stays on your computer.** Files are in its state directory, readable only by your
+user: `~/.local/state/pfarm/` on Linux (or under `$XDG_STATE_HOME`),
+`~/Library/Application Support/pfarm/` on macOS, or `PFARM_STATE_DIR`.
+
+| File | Contents |
+|---|---|
+| `state.json` | A random fingerprint that identifies this installation to HMA, and, while signed in, the registered Device: tenant, container and device ids, the OpenVPN CA certificate and when the credentials were fetched. |
+| `secrets.json` | Your HMA license key, the Device password and the token-renewal (refresh) token. |
+
+**Secrets are not encrypted.** `secrets.json` is protected only by its file permissions
+(`0600`). Root, anyone who can act as your user, and anyone holding a backup or disk image
+that includes it can read it. Keys, passwords, tokens and Device ids are redacted from
+`pfarm`'s logs and error messages.
+
+**Network connections.** Only `pfarm login` contacts anything:
+
+| Destination | When | Why | What it sees |
+|---|---|---|---|
+| `https://my-win.avast.com/v1/query/get-exact-application-licenses` | On `pfarm login` | Look up the subscription behind your license key | Your real IP, the license key and the fingerprint |
+| `https://api.se-platform.com/aladdin/v1/authorization/associate-license` | On `pfarm login` | Register this installation as its own HMA Device | Your real IP, the license key and the fingerprint |
+| `https://api.se-platform.com/passage/v6/devices/…/credentials` | On `pfarm login` | Fetch the Device's VPN password and CA certificate | Your real IP and the Device id |
+
+As the desktop app does, `pfarm` identifies itself to these services as the HMA Windows
+app.
+
+**Signing out and deleting.** `pfarm logout` deletes `secrets.json` and the Device
+details, and keeps the fingerprint so that signing in again reuses the same Device. To
+remove everything, stop `pfarm serve` and delete the state directory; the next login then
+uses another Device slot. Neither releases the slot at HMA.
 
 ## Changes and contact
 

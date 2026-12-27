@@ -42,6 +42,9 @@ func Run(ctx context.Context, dir string) error {
 		return err
 	}
 	mux := http.NewServeMux()
+	if err := handleAccount(mux, dir, state); err != nil {
+		return err
+	}
 	rpc.Handle(mux, "ls", func(context.Context, struct{}) ([]Port, error) {
 		return []Port{}, nil
 	})

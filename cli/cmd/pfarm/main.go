@@ -24,6 +24,8 @@ const usage = `Usage: pfarm <command>
 Commands:
   serve         run the main process that holds the Ports, in the foreground
   ls [--json]   show every Port
+  login         sign in with an HMA license key, asked for or read from standard input
+  logout        delete the license key and credentials
   help          show this text
 
 Environment:
@@ -65,7 +67,7 @@ func run(args []string) error {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
-	case "serve":
+	case "serve", "login", "logout":
 	case "ls":
 		flags.BoolVar(&asJSON, "json", false, "print JSON")
 	default:
@@ -82,8 +84,13 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if command == "serve" {
+	switch command {
+	case "serve":
 		return serve(dir)
+	case "login":
+		return login(dir)
+	case "logout":
+		return logout(dir)
 	}
 	return ls(dir, asJSON)
 }

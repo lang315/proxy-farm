@@ -58,7 +58,9 @@ func stateDir(t *testing.T) string {
 func command(dir string, args ...string) *exec.Cmd {
 	cmd := exec.Command(binary, args...)
 	// HOME too, so that no bug can reach the real state directory.
-	cmd.Env = append(os.Environ(), "PFARM_STATE_DIR="+dir, "HOME="+filepath.Dir(dir), "XDG_STATE_HOME=")
+	cmd.Env = append(os.Environ(), "PFARM_STATE_DIR="+dir, "HOME="+filepath.Dir(dir), "XDG_STATE_HOME=",
+		// A dead port unless a test sets its fake: no test may reach HMA.
+		"PFARM_TEST_HMA_URL=http://127.0.0.1:1")
 	return cmd
 }
 

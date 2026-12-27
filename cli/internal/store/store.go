@@ -18,6 +18,19 @@ const Version = 1
 
 type State struct {
 	Version int `json:"version"`
+	// Fingerprint names this installation to HMA (ADR-0002). It is never
+	// replaced and survives logout.
+	Fingerprint string  `json:"fingerprint,omitempty"`
+	Device      *Device `json:"device,omitempty"` // nil when signed out
+}
+
+// Device is the non-secret part of the registration under the License.
+type Device struct {
+	Tenant        string `json:"tenant"`
+	ContainerID   string `json:"containerId"`
+	UDID          string `json:"udid"`
+	CA            string `json:"ca"`            // PEM, signs the VPN servers' certificate
+	CredentialsAt int64  `json:"credentialsAt"` // Unix ms
 }
 
 // Dir is PFARM_STATE_DIR, or the per-user default of the platform.

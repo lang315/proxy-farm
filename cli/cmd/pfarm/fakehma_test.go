@@ -1,0 +1,120 @@
+package main_test
+
+// The fake HMA backend: both hosts (Avast license and se-platform) on one
+// loopback server. Response shapes follow the TypeScript client tests. Later
+// commands add their endpoints to mux.
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const (
+	licenseKey     = "TEST00-TEST11-TEST22"
+	licenseID      = "cba31cd9-3f1c-4e75"
+	tenant         = "11111111-2222-3333-4444-555555555555"
+	hmaTenant      = "3bfdc5ab-a90f-4503-8349-34d0991d33a3"
+	accessToken    = "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjF9.sig-access"
+	refreshToken   = "refresh-token-abc123"
+	devicePassword = "DEADDEADDEADDEADDEADDEADDEADDEADDEADDEADDEADDEADDEADDEADDEADDEAD"
+	caPEM          = "-----BEGIN CERTIFICATE-----\nMII\n-----END CERTIFICATE-----"
+
+	licensePath   = "/v1/query/get-exact-application-licenses"
+	associatePath = "/aladdin/v1/authorization/associate-license"
+	passagePath   = "/passage/v6/devices/"
+)
+
+var udid = "U1." + tenant + ".hma101." + strings.Repeat("AB", 32)
+
+type hmaCall struct {
+	method, path, body string
+	header             http.Header
+}
+
+type fakeHMA struct {
+	server *httptest.Server
+	mux    *http.ServeMux
+
+	mu    sync.Mutex
+	calls []hmaCall
+	// fail answers the paths starting with its key instead of the handler.
+	fail map[string]http.HandlerFunc
+}
+
+func newFakeHMA(t *testing.T) *fakeHMA {
+	t.Helper()
+	f := &fakeHMA{mux: http.NewServeMux(), fail: map[string]http.HandlerFunc{}}
+	f.mux.HandleFunc("POST "+licensePath, func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ WalletKeys []string }
+		json.NewDecoder(r.Body).Decode(&in)
+		if len(in.WalletKeys) != 1 || !strings.HasPrefix(in.WalletKeys[0], "TEST") {
+			reply(w, []any{})
+			return
+		}
+		reply(w, []any{map[string]any{"id": licenseID, "walletKeys": in.WalletKeys, "mode": "PAID"}})
+	})
+	f.mux.HandleFunc("POST "+associatePath, func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]any{"device_udid": udid, "access_token": accessToken, "refresh_token": refreshToken})
+	})
+	f.mux.HandleFunc("PUT "+passagePath+"{udid}/credentials", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]any{"status": map[string]any{"code": 0}, "data": map[string]any{"credentials": map[string]any{
+			"device_udid": r.PathValue("udid"), "device_password": devicePassword, "openvpn_ca_certificate": caPEM,
+		}}})
+	})
+	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		f.mu.Lock()
+		f.calls = append(f.calls, hmaCall{r.Method, r.URL.Path, string(body), r.Header.Clone()})
+		var fail http.HandlerFunc
+		for prefix, h := range f.fail {
+			if strings.HasPrefix(r.URL.Path, prefix) {
+				fail = h
+			}
+		}
+		f.mu.Unlock()
+		if fail != nil {
+			fail(w, r)
+			return
+		}
+		f.mux.ServeHTTP(w, r)
+	}))
+	t.Cleanup(f.server.Close)
+	return f
+}
+
+func reply(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+// serve prepares `pfarm serve` against this backend.
+func (f *fakeHMA) serve(dir string) *exec.Cmd {
+	cmd := command(dir, "serve")
+	cmd.Env = append(cmd.Env, "PFARM_TEST_HMA_URL="+f.server.URL)
+	return cmd
+}
+
+func (f *fakeHMA) setFail(prefix string, h http.HandlerFunc) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	clear(f.fail)
+	if h != nil {
+		f.fail[prefix] = h
+	}
+}
+
+// take returns the calls seen since the last take.
+func (f *fakeHMA) take() []hmaCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	calls := f.calls
+	f.calls = nil
+	return calls
+}
