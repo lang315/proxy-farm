@@ -95,7 +95,9 @@ A Port that fails or loses its connection lets no traffic through and reconnects
 itself: after about 30 seconds, then 1, 2, 4 minutes and so on, up to 30 minutes.
 `pfarm ls` shows it as `retrying`, with the reason and the next attempt. To try at once,
 run `pfarm start <port number>`. `rate-limited` means that the Port waits because too many
-connection attempts in a short time could get your HMA account suspended.
+connection attempts in a short time could get your HMA account suspended: after a quiet
+minute 6 attempts are free, and one more every 10 seconds, so up to 11 in the first minute
+and 6 a minute after that, for all Ports together.
 
 It first tries the same Server, so that the exit IP stays the same. It moves to another
 Server of the same Location, never to another Location, when its own
@@ -146,7 +148,7 @@ Ports that are on (the lowest numbers start).
 If `serve` was killed, its sing-box processes may still run; the next `serve` stops
 them. It only ever stops a process that it has on record with the same process id,
 executable and start time. A second Ctrl-C (or SIGTERM) while `serve` is stopping kills
-sing-box at once.
+sing-box at once. Closing the terminal stops `serve` too, unless you started it with `nohup`.
 
 ## Change IP, also from cron
 
@@ -165,7 +167,9 @@ connection and the command fails. The command also exits with
 code 1, saying why, if the Port does not come up on its new Server (it then keeps
 retrying by itself and may move on; see `pfarm ls`), or if the new exit IP is the old one
 or either of them could not be looked up. A rotation counts against the same limit on
-connection attempts as everything else; while it waits for that, it says so.
+connection attempts as everything else; while it waits for that, it says so. The old
+connection is dropped before that wait, so if you rotate several Ports from cron, spread
+their times over different minutes.
 
 To change the IP every 30 minutes, add this with `crontab -e`, as the user that runs
 `pfarm serve`:

@@ -134,9 +134,12 @@ user: `~/.local/state/pfarm/` on Linux (or under `$XDG_STATE_HOME`),
 
 | File | Contents |
 |---|---|
-| `state.json` | A random fingerprint that identifies this installation to HMA, and, while signed in, the registered Device: tenant, container and device ids, the OpenVPN CA certificate, when the credentials were fetched and, if HMA refused to renew the sign-in, why and when to try again. Also your Ports (Port number, Location, Server, on or off), the known Servers of each Location you have used, with when each was last listed, last worked and refused the credentials, and how many recent connection attempts count towards the limit. |
+| `state.json` | A random fingerprint that identifies this installation to HMA, and, while signed in, the registered Device: tenant, container and device ids, the OpenVPN CA certificate, when the credentials were fetched and, if HMA refused to renew the sign-in, why and when to try again. Also your Ports (Port number, Location, Server, whether the Port was ever online on it, on or off), the known Servers of each Location you have used, with when each was last listed, last worked and refused the credentials, and how many recent connection attempts count towards the limit. |
 | `locations.json` | HMA's public location list and when it was fetched. |
 | `secrets.json` | Your HMA license key, the Device password, the token-renewal (refresh) token and the random password of your proxies. |
+| `processes.json` | The process id, executable path and start time of each running sing-box, so that a crash does not leave them behind. |
+| `sing-box/` | The downloaded sing-box program. |
+| `lock`, `pfarm.sock` | Hold no data: they keep a second `pfarm serve` out and connect the other commands to the running one. |
 
 **Secrets are not encrypted.** `secrets.json` is protected only by its file permissions
 (`0600`). Root, anyone who can act as your user, and anyone holding a backup or disk image
@@ -152,8 +155,8 @@ sites you visit, is not stored or shown, except for the line that explains a fat
 |---|---|---|---|
 | `https://my-win.avast.com/v1/query/get-exact-application-licenses` | On `pfarm login` | Look up the subscription behind your license key | Your real IP, the license key and the fingerprint |
 | `https://api.se-platform.com/aladdin/v1/authorization/associate-license` | On `pfarm login`, and when HMA refuses the renewal below | Register this installation as its own HMA Device, or get new tokens for it | Your real IP, the license key and the fingerprint |
-| `https://api.se-platform.com/elysium/v1/renew` | Before one of the two calls below, when `pfarm serve` has no valid access token: about twice a day while a Port is on, after a restart, and when HMA rejects the token | Renew the sign-in | Your real IP, the Device id and its refresh token |
-| `https://api.se-platform.com/passage/v6/devices/…/credentials` | On `pfarm login`; when the credentials are 7 days old and no Port is on; when VPN Servers refuse them, at most every 6 hours, or every 10 minutes while HMA does not answer; and when HMA has registered a new Device | Fetch the Device's VPN password and CA certificate | Your real IP, the Device id and its access token |
+| `https://api.se-platform.com/elysium/v1/renew` | Before a `credentials` or `discover` call (below), when `pfarm serve` has no valid access token: about twice a day while a Port is on, after a restart, and when HMA rejects the token. After HMA refused to renew the sign-in, also on `pfarm rotate` and `pfarm start` | Renew the sign-in | Your real IP, the Device id and its refresh token |
+| `https://api.se-platform.com/passage/v6/devices/…/credentials` | On `pfarm login`; when the credentials are 7 days old and no Port is on; when VPN Servers refuse them, at most every 6 hours, or every 10 minutes while HMA does not answer; when HMA has registered a new Device; when the answer to an earlier call got lost; and on `pfarm rotate` and `pfarm start` after HMA refused this call | Fetch the Device's VPN password and CA certificate | Your real IP, the Device id and its access token |
 | `https://api.se-platform.com/discovery/v12/geos` | On `pfarm locations` and `pfarm add`, when the stored list is more than 12 hours old or missing; no key or token is sent | Fetch HMA's public location list | Your real IP |
 | `https://api.se-platform.com/discovery/v9/discover` | On `pfarm add`, for the chosen Location only; on `pfarm start`, for a Port that needs another Server; on `pfarm rotate`, when no other Server is free; and every 10 minutes for each Location in which a Port is switched on, less often while HMA does not answer or refuses the sign-in | Get the Location's current Servers | Your real IP, the Device's access token and the Location |
 | HMA's VPN Servers | When a Port starts, while it is online, and when it reconnects after a failure | Build the tunnel | Your real IP, the Device id and its password |

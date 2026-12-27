@@ -17,7 +17,8 @@ const (
 	maxGap     = 5 * time.Second
 )
 
-// Bucket holds up to 6 tokens and gets one back every Refill. It is kept as the
+// Bucket holds up to 6 tokens and gets one back every Refill, so a full one allows
+// up to 11 starts in the first minute and 6 in each one after. It is kept as the
 // time at which it will be full again, so the zero FullAt is a full bucket.
 type Bucket struct {
 	Refill time.Duration
