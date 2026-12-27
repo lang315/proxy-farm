@@ -10,3 +10,6 @@ onlyBuiltDependencies:
 allowBuilds:
   electron: true
   esbuild: true
+
+# @electron/rebuild pulls @electron/node-gyp from git; pnpm 12 blocks that by default.
+blockExoticSubdeps: false
