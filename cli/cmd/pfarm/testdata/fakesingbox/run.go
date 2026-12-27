@@ -76,6 +76,9 @@ func fatal(format string, args ...any) {
 func run() {
 	interrupted := make(chan os.Signal, 1)
 	signal.Notify(interrupted, os.Interrupt)
+	// Tests kill serve on purpose; whatever a failed or interrupted one leaves
+	// behind ends by itself.
+	time.AfterFunc(2*time.Minute, func() { os.Exit(1) })
 	f := fake{dir: filepath.Dir(os.Args[0])}
 	if len(os.Args) != 4 || os.Args[2] != "-c" || os.Args[3] != "stdin" {
 		fatal("unexpected arguments %q", os.Args[1:])

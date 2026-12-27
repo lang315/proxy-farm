@@ -17,6 +17,9 @@ so each port has its own stable exit IP.
 - **Bring your own subscription.** Proxy Farm does not sell or provide VPN access.
 - **No telemetry.** See [PRIVACY.md](PRIVACY.md) for every network call the app makes.
 
+For a Linux server, SSH or scripts there is also [`pfarm`](cli/README.md), a new
+command-line version for Linux and macOS (HMA only).
+
 ## Contents
 
 - [Features](#features)

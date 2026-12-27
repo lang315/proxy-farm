@@ -132,7 +132,7 @@ func TestCheckRejects(t *testing.T) {
 			}
 		}
 		// Start must refuse it before there is any process.
-		if p, err := Start("/nonexistent/sing-box", data); p != nil || err == nil || !strings.Contains(err.Error(), "unsafe") {
+		if p, err := Start("/nonexistent/sing-box", data, nil); p != nil || err == nil || !strings.Contains(err.Error(), "unsafe") {
 			t.Errorf("%s: Start = %v, %v", name, p, err)
 		}
 	}

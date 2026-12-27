@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/lang315/proxy-farm/cli/internal/daemon"
+	"github.com/lang315/proxy-farm/cli/internal/engine"
 	"github.com/lang315/proxy-farm/cli/internal/rpc"
 	"github.com/lang315/proxy-farm/cli/internal/singbox"
 	"github.com/lang315/proxy-farm/cli/internal/store"
@@ -42,9 +43,11 @@ Commands:
                 switch Ports off; they stay in the list
   rm <port number>|all
                 switch Ports off and remove them
-  export [--json]
+  export [--json] [--host <name or address>]
                 print socks5://user:password@host:port for every switched-on
-                Port, stopped ones left out
+                Port, stopped ones left out; host is what serve listens on, or
+                with --listen 0.0.0.0 the first address of a network interface;
+                --host prints another one
   locations [--json] [filter]
                 list the Locations; filter by country code, or by the start of a
                 word of the country or city
@@ -57,6 +60,9 @@ Flags of serve:
                       OpenVPN) instead of downloading the official release
                       into the state directory on first use
   --max-ports <n>     how many Ports may be switched on; 12 if not given
+  --listen <address>  where the proxies listen: 127.0.0.1 (the default, this
+                      machine only) or 0.0.0.0 (other machines too; the proxy
+                      password then travels unencrypted)
 
 Environment:
   PFARM_STATE_DIR   state directory to use instead of the per-user default
@@ -93,7 +99,7 @@ func run(args []string) error {
 	command := args[0]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	var asJSON bool
-	var singboxPath, argument string
+	var singboxPath, argument, listen, host string
 	var count, maxPorts int
 	var selection daemon.Selection
 	switch command {
@@ -103,11 +109,15 @@ func run(args []string) error {
 	case "serve":
 		flags.StringVar(&singboxPath, "sing-box", "", "")
 		flags.IntVar(&maxPorts, "max-ports", daemon.DefaultMaxPorts, "")
+		flags.StringVar(&listen, "listen", daemon.DefaultListen, "")
 	case "add":
 		flags.IntVar(&count, "n", 1, "")
 	case "login", "logout", "start", "stop", "rm":
 	case "ls", "locations", "export":
 		flags.BoolVar(&asJSON, "json", false, "print JSON")
+		if command == "export" {
+			flags.StringVar(&host, "host", "", "")
+		}
 	default:
 		return errUsage
 	}
@@ -130,6 +140,13 @@ func run(args []string) error {
 		if maxPorts < 1 {
 			return errUsage
 		}
+		if err := engine.CheckListen(listen); err != nil {
+			return err
+		}
+	case "export":
+		if err := checkHost(host); err != nil {
+			return err
+		}
 	case "add":
 		if argument == "" || count < 1 {
 			return errUsage
@@ -147,7 +164,7 @@ func run(args []string) error {
 	}
 	switch command {
 	case "serve":
-		return serve(dir, singbox.Source{Path: singboxPath, Release: release()}, maxPorts)
+		return serve(dir, singbox.Source{Path: singboxPath, Release: release()}, listen, maxPorts)
 	case "login":
 		return login(dir)
 	case "logout":
@@ -163,16 +180,25 @@ func run(args []string) error {
 	case "rm":
 		return halt(dir, "rm", "removed", selection)
 	case "export":
-		return export(dir, asJSON)
+		return export(dir, host, asJSON)
 	}
 	return ls(dir, asJSON)
 }
 
-func serve(dir string, sb singbox.Source, maxPorts int) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	context.AfterFunc(ctx, stop) // a second signal kills at once
-	return daemon.Run(ctx, dir, sb, maxPorts, options())
+func serve(dir string, sb singbox.Source, listen string, maxPorts int) error {
+	// Signals stay handled until serve returns, so that no second one ends it
+	// while sing-box still runs.
+	ctx, stop := context.WithCancel(context.Background())
+	hurry, kill := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-signals
+		stop()
+		<-signals
+		kill()
+	}()
+	return daemon.Run(ctx, hurry, dir, sb, listen, maxPorts, options())
 }
 
 // call sends a command to serve.

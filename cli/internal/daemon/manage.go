@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/lang315/proxy-farm/cli/internal/engine"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
@@ -19,6 +20,11 @@ import (
 type Selection struct {
 	Number int  `json:"port"`
 	All    bool `json:"all"`
+}
+
+// ExportRequest may name the host to print instead of the one serve chooses.
+type ExportRequest struct {
+	Host string `json:"host"`
 }
 
 // Proxy is one line of `export`.
@@ -114,6 +120,11 @@ func (p *ports) switchOn(in Selection, pools map[string]pool) (runs []started, r
 		return nil, nil, err
 	}
 	on := switchedOn(next.Ports)
+	for _, port := range next.Ports {
+		if port.On && p.heldBack(port.Number) {
+			on--
+		}
+	}
 	var launch []store.Port
 	for _, i := range selected {
 		port := next.Ports[i]
@@ -125,7 +136,8 @@ func (p *ports) switchOn(in Selection, pools map[string]pool) (runs []started, r
 		refuse := func(why string) {
 			refused = append(refused, Outcome{Port: p.row(port), Problem: fmt.Sprintf("Port %d was not started: %s", port.Number, why)})
 		}
-		if !port.On && on >= p.limit {
+		takesPlace := !port.On || p.heldBack(port.Number)
+		if takesPlace && on >= p.limit {
 			refuse(p.full())
 			continue
 		}
@@ -142,7 +154,7 @@ func (p *ports) switchOn(in Selection, pools map[string]pool) (runs []started, r
 			}
 			port.Server = server
 		}
-		if !port.On {
+		if takesPlace {
 			on++
 		}
 		port.On = true
@@ -230,7 +242,16 @@ func wait(ctx context.Context, ended []<-chan struct{}) error {
 
 // export lists the switched-on Ports, including those that are not online: their
 // URLs stay the same. The URLs hold the proxy password; never log them.
-func (p *ports) export(context.Context, struct{}) ([]Proxy, error) {
+func (p *ports) export(_ context.Context, in ExportRequest) ([]Proxy, error) {
+	host := cmp.Or(in.Host, p.listen)
+	// 0.0.0.0 is no address to connect to. The first interface address is right
+	// unless the machine is behind NAT or has several networks.
+	if host == "0.0.0.0" {
+		host = "127.0.0.1"
+		if all := engine.Addresses(); len(all) > 0 {
+			host = all[0]
+		}
+	}
 	a := p.account
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -239,7 +260,7 @@ func (p *ports) export(context.Context, struct{}) ([]Proxy, error) {
 		if !port.On {
 			continue
 		}
-		u := url.URL{Scheme: "socks5", User: url.UserPassword(proxyUser, a.secrets.ProxyPassword), Host: net.JoinHostPort(listenAddress, strconv.Itoa(port.Number))}
+		u := url.URL{Scheme: "socks5", User: url.UserPassword(proxyUser, a.secrets.ProxyPassword), Host: net.JoinHostPort(host, strconv.Itoa(port.Number))}
 		proxies = append(proxies, Proxy{port.Number, port.Location, u.String()})
 	}
 	slices.SortFunc(proxies, func(a, b Proxy) int { return cmp.Compare(a.Number, b.Number) })

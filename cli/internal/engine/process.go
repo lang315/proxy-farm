@@ -29,7 +29,9 @@ type Process struct {
 }
 
 // Start checks the config and runs `sing-box run` with it on standard input.
-func Start(bin string, config []byte) (*Process, error) {
+// The process is in the registry before it gets the config: if serve dies before
+// that, sing-box reads an empty standard input and ends by itself.
+func Start(bin string, config []byte, registry *Registry) (*Process, error) {
 	if err := check(config); err != nil {
 		return nil, err
 	}
@@ -39,17 +41,30 @@ func Start(bin string, config []byte) (*Process, error) {
 		reconnected: make(chan struct{}), done: make(chan struct{}),
 	}
 	p.cmd.Env = []string{} // nothing of serve's environment concerns it
-	p.cmd.Stdin = bytes.NewReader(config)
 	p.cmd.Stdout, p.cmd.Stderr = p, p
 	p.cmd.SysProcAttr = ownGroup() // Ctrl-C is for serve, which then stops it
 	p.cmd.WaitDelay = time.Second
+	stdin, err := p.cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
 	if err := p.cmd.Start(); err != nil {
 		return nil, fmt.Errorf("cannot start sing-box: %w", err)
 	}
+	if err := registry.add(p.cmd.Process); err != nil {
+		p.cmd.Process.Kill()
+		p.cmd.Wait()
+		return nil, fmt.Errorf("cannot record sing-box: %w", err)
+	}
 	go func() {
 		p.cmd.Wait() // returns once the whole log has been read
+		registry.remove(p.cmd.Process)
 		p.read(p.line)
 		close(p.done)
+	}()
+	go func() {
+		stdin.Write(config) // fails only if the process ends, which Done reports
+		stdin.Close()
 	}()
 	return p, nil
 }

@@ -22,7 +22,6 @@ import (
 
 const (
 	proxyUser      = "pfarm"
-	listenAddress  = "127.0.0.1"
 	firstPort      = 31001
 	connectTimeout = 90 * time.Second
 
@@ -91,12 +90,14 @@ type ports struct {
 	account   *account
 	locations *locations
 	bin       string
+	listen    string // of the proxies; see engine.CheckListen
 	services  []string
 	first     int
 	limit     int // of Ports that are switched on
 	timeout   time.Duration
 	speed     time.Duration // divides the waits
 	starts    *pace.Starts
+	processes *engine.Registry
 
 	// ctx ends when serve stops, not when the client of an `add` goes away.
 	ctx    context.Context
@@ -113,6 +114,7 @@ type ports struct {
 // connections. All but ctx, cancel and done is guarded by account.mu.
 type live struct {
 	state, exitIP, lastError string
+	heldBack                 bool // see ports.recover
 	ctx                      context.Context
 	cancel                   context.CancelFunc
 	// settled is closed when the Port is online or has failed for the first time
@@ -171,10 +173,10 @@ func (l *live) running() bool {
 	return l != nil && l.ctx.Err() == nil && l.state != stateFailed && l.state != stateStopped
 }
 
-func newPorts(ctx context.Context, a *account, l *locations, bin string, limit int, o Options) *ports {
+func newPorts(ctx context.Context, a *account, l *locations, bin, listen string, limit int, o Options) *ports {
 	speed := cmp.Or(o.Speed, 1)
 	p := &ports{
-		account: a, locations: l, bin: bin,
+		account: a, locations: l, bin: bin, listen: listen,
 		services: engine.ExitIPServices,
 		limit:    limit,
 		first:    cmp.Or(o.FirstPort, firstPort),
@@ -540,10 +542,10 @@ func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engin
 	controlSecret := hex.EncodeToString(key)
 	config = engine.Config{
 		Server: port.Server, Username: state.Device.UDID, Password: secrets.DevicePassword, CA: state.Device.CA,
-		Listen: listenAddress, Port: port.Number, ProxyUser: proxyUser, ProxyPassword: secrets.ProxyPassword,
+		Listen: p.listen, Port: port.Number, ProxyUser: proxyUser, ProxyPassword: secrets.ProxyPassword,
 		ControlPort: controlPort, ControlSecret: controlSecret,
 	}
-	process, err := engine.Start(p.bin, config.Render())
+	process, err := engine.Start(p.bin, config.Render(), p.processes)
 	if err != nil {
 		return nil, config, err
 	}

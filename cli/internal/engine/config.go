@@ -242,7 +242,7 @@ func checkInbound(cfg object) error {
 	if text(in, "type") != "mixed" || text(in, "tag") != inboundTag {
 		return errors.New("the inbound must be the mixed proxy")
 	}
-	if listen := text(in, "listen"); listen != "127.0.0.1" && listen != "0.0.0.0" {
+	if CheckListen(text(in, "listen")) != nil { // its message quotes the value
 		return errors.New("the inbound must listen on 127.0.0.1 or 0.0.0.0")
 	}
 	users := children(in, "users")

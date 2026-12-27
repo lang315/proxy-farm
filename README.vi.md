@@ -18,6 +18,8 @@ nên mỗi cổng có một IP lối ra riêng và ổn định.
 - **Không thu thập dữ liệu (telemetry).** Xem [PRIVACY.md](PRIVACY.md) để biết mọi kết nối
   mạng mà app thực hiện.
 
+Cho máy chủ Linux, SSH hoặc script còn có [`pfarm`](cli/README.md), bản dòng lệnh mới cho Linux và macOS (chỉ HMA; hướng dẫn bằng tiếng Anh).
+
 ## Mục lục
 
 - [Tính năng](#tính-năng)
