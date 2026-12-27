@@ -183,9 +183,11 @@ func TestDropAndTwoFailures(t *testing.T) {
 		n.want(t, "back", 1, "s1 s1", stateOnline, "")
 		n.fail(errTimeout, "s1")
 		n.drop(1)
-		time.Sleep(6 * time.Minute)
+		// With jitter the second failure comes after 252 to 288 s, the move after
+		// 348 to 432 s.
+		time.Sleep(5 * time.Minute)
 		n.want(t, "two failures", 1, "s1 s1 s1 s1", stateRetrying, "another Server is next")
-		time.Sleep(2 * time.Minute)
+		time.Sleep(3 * time.Minute)
 		n.want(t, "moved", 1, "s1 s1 s1 s1 s2", stateOnline, "")
 		if port := n.state().Ports[0]; port.Server != "s2" || !port.Proven {
 			t.Errorf("port = %+v", port)

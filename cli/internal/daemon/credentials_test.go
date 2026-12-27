@@ -150,11 +150,8 @@ func TestRefusedWithOldPassword(t *testing.T) {
 		})
 		time.Sleep(time.Second)
 		n.run(1)
-		time.Sleep(61 * time.Second)
-		if r := n.row(t, 2); r.State != stateRetrying || !strings.Contains(r.LastError, "new ones") {
-			t.Errorf("row = %+v", r)
-		}
-		time.Sleep(100 * time.Second)
+		// Its second connection begins at once, and takes a minute as well.
+		time.Sleep(121 * time.Second)
 		if r := n.row(t, 2); r.State != stateOnline || tries != 2 {
 			t.Errorf("row = %+v after %d tries", r, tries)
 		}

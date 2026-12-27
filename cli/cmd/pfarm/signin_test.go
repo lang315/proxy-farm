@@ -207,3 +207,61 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return data
 }
+
+// The running connection outlives the password; the one of a rotation does not.
+func TestRotateWithStalePassword(t *testing.T) {
+	t.Parallel()
+	const day = 24 * time.Hour
+	f := newFarm(t)
+	ok(t, f, "add", ny)
+	number := strconv.Itoa(f.first)
+	passage := passagePath + udid + "/credentials"
+	f.age(t, 8*day)
+	f.until(t, "online", func(rows []row) bool { return rows[0].State == "online" })
+	f.hma.take()
+	f.script(t, "203.0.113.2", "refused", "ok")
+	if got := ok(t, f, "rotate", number); !strings.Contains(got, "Exit IP 203.0.113.2 (was 203.0.113.1)") {
+		t.Errorf("rotate = %q", got)
+	}
+	f.wantCalls(t, "rotation", renewPath, passage)
+
+	// A rotation while the new password is on its way.
+	f.script(t, "203.0.113.2", "ok", "ok", "refused")
+	f.script(t, "203.0.113.3", "refused", "ok")
+	arrived, answer := make(chan bool, 9), make(chan bool)
+	f.hma.setFail(passagePath, func(w http.ResponseWriter, r *http.Request) {
+		arrived <- true
+		<-answer
+		f.hma.mux.ServeHTTP(w, r)
+	})
+	f.age(t, 8*day)
+	<-arrived
+	done := make(chan result, 1)
+	runs := len(f.runs(t))
+	go func() { done <- finish(t, command(f.dir, "rotate", number)) }()
+	for deadline := time.Now().Add(patience); len(f.runs(t)) == runs && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(answer)
+	if r := <-done; r.code != 0 || !strings.Contains(r.stdout, "Exit IP 203.0.113.3") {
+		t.Errorf("rotate = %+v", r)
+	}
+	f.wantCalls(t, "one fetch for both", renewPath, passage)
+	if strings.Contains(string(mustRead(t, filepath.Join(f.dir, "state.json"))), "refusedAt") {
+		t.Error("a Server is marked as refused")
+	}
+
+	// The subscription has ended: do not give up the connection there is.
+	f.restart(t)
+	f.until(t, "online", func(rows []row) bool { return rows[0].State == "online" })
+	refuse := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(403) }
+	f.hma.mu.Lock()
+	f.hma.fail = map[string]http.HandlerFunc{renewPath: refuse, associatePath: refuse}
+	f.hma.mu.Unlock()
+	wantFailure(t, pfarm(t, f.dir, "add", ny), "HMA refused to renew the sign-in")
+	runs = len(f.runs(t))
+	wantFailure(t, pfarm(t, f.dir, "rotate", number), "is left as it is: HMA refused to renew the sign-in")
+	if rows := f.ls(t); len(f.runs(t)) != runs || rows[0].State != "online" || !strings.Contains(rows[0].LastError, "HMA refused") {
+		t.Errorf("rows = %+v", rows)
+	}
+}

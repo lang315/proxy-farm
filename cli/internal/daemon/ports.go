@@ -112,14 +112,17 @@ type ports struct {
 	// Entries stay after rm, so that a new Port with the number waits for the old
 	// process to be gone.
 	live map[int]*live
+
+	rotating map[int]bool // Port numbers; guarded by account.mu
 }
 
 // live is one run of a Port, from a start to a stop, through any number of
 // connections. All but ctx, cancel and done is guarded by account.mu.
 type live struct {
 	state, exitIP, lastError string
-	heldBack                 bool // see ports.recover
-	over                     bool // nothing goes on by itself
+	was                      string // the Exit IP when last online, for rotate
+	heldBack                 bool   // see ports.recover
+	over                     bool   // nothing goes on by itself
 	ctx                      context.Context
 	cancel                   context.CancelFunc
 	// settled is closed when the Port is online or has failed for the first time
@@ -374,6 +377,9 @@ func (p *ports) launch(port store.Port) started {
 	ctx, cancel := context.WithCancel(p.ctx)
 	l := &live{state: stateQueued, ctx: ctx, cancel: cancel, settled: make(chan struct{}), done: make(chan struct{})}
 	before := p.live[port.Number]
+	if before != nil {
+		l.was = before.was
+	}
 	p.live[port.Number] = l
 	p.wg.Go(func() {
 		defer close(l.done)
@@ -427,7 +433,11 @@ func (p *ports) keep(ctx context.Context, number int, l *live, hold func() error
 	for {
 		err := hold()
 		if errors.Is(err, errRefused) {
-			err = p.refused(ctx, number, l, err)
+			var again bool
+			if err, again = p.refused(ctx, number, l, err); again {
+				log.Printf("Port %d tries the new credentials", number)
+				continue
+			}
 		}
 		wait, delay := p.failed(ctx, number, l, err)
 		if wait == nil {
@@ -446,6 +456,9 @@ func (p *ports) failed(ctx context.Context, number int, l *live, err error) (wai
 	p.account.mu.Lock()
 	defer p.account.mu.Unlock()
 	defer l.settle()
+	if l.state == stateOnline {
+		l.was = cmp.Or(l.exitIP, unknownExitIP)
+	}
 	l.exitIP = ""
 	if ctx.Err() != nil {
 		l.state, l.lastError, l.over = stateStopped, "", true

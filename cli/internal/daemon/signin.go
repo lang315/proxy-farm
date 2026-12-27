@@ -77,6 +77,18 @@ func (a *account) tryNow() {
 	}
 }
 
+// recheck asks HMA again if it refused the sign-in last time, and returns the
+// error if it still does.
+func (a *account) recheck(ctx context.Context) error {
+	if state, _ := a.snapshot(); state.Device == nil || state.Device.Problem == "" {
+		return nil
+	}
+	if _, _, err := a.session(ctx, ""); isSignInError(err) {
+		return err
+	}
+	return nil
+}
+
 // setProblem needs mu and a Device. It holds in memory even if it cannot be
 // saved, so that a full disk does not lift the limit.
 func (a *account) setProblem(problem string, retryAt int64) {

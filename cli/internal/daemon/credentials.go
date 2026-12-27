@@ -5,7 +5,6 @@ package daemon
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"slices"
 	"time"
@@ -67,8 +66,10 @@ func (p *ports) refetchOld(ctx context.Context) {
 }
 
 // refused finds out whether the password is the reason why a Server refused a
-// Port, and gets a new one if so. It returns err with what came of it.
-func (p *ports) refused(ctx context.Context, number int, l *live, err error) error {
+// Port, and gets a new one if so. again means that there are new credentials since
+// that connection, so the next one need not wait: that happens once for each new
+// password. Otherwise it returns err with what came of it.
+func (p *ports) refused(ctx context.Context, number int, l *live, err error) (_ error, again bool) {
 	suspect := false
 	p.set(func() {
 		d := p.account.state.Device
@@ -90,12 +91,15 @@ func (p *ports) refused(ctx context.Context, number int, l *live, err error) err
 	p.set(func() {
 		if d := p.account.state.Device; d != nil && d.CredentialsAt != l.credentialsAt {
 			l.failures = 0
-			err = fmt.Errorf("%w; there are new ones by now", err)
+			// A Port that was online has to record its drop first.
+			if again = l.state != stateOnline && ctx.Err() == nil; again {
+				l.state = stateQueued
+			}
 		} else if denied := p.account.denied(); denied != nil && l.refusals > 0 {
 			err = denied
 		}
 	})
-	return err
+	return err, again
 }
 
 // otherOnline needs account.mu.
