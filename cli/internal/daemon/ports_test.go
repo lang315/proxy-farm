@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -65,7 +66,10 @@ func TestBackoffBelongsToPort(t *testing.T) {
 		p := testPorts(t, onePort())
 		defer p.close()
 		attempts, up := 0, false // guarded by account.mu
+		var gate sync.Mutex      // held while no attempt may end
 		l := p.begin(31001, func(ctx context.Context, l *live) error {
+			gate.Lock()
+			defer gate.Unlock()
 			comesUp := false
 			p.set(func() {
 				attempts++
@@ -129,6 +133,7 @@ func TestBackoffBelongsToPort(t *testing.T) {
 
 		// A user's start is tried now and starts over as well. Twice is once.
 		for range 2 {
+			gate.Lock()
 			runs, refused, err := p.switchOn(Selection{Number: 31001}, nil)
 			if err != nil || len(refused) != 0 || len(runs) != 1 || runs[0].live != l {
 				t.Fatalf("start = %+v, %+v, %v", runs, refused, err)
@@ -136,6 +141,7 @@ func TestBackoffBelongsToPort(t *testing.T) {
 			if _, _, err := p.switchOn(Selection{Number: 31001}, nil); err != nil {
 				t.Fatal(err)
 			}
+			gate.Unlock()
 			<-runs[0].settled
 			failed("after a start", 30*time.Second)
 			wait()

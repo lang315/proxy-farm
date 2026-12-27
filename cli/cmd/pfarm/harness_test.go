@@ -6,10 +6,13 @@ package main_test
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,6 +25,12 @@ const patience = 20 * time.Second
 var binary, fakeSingbox string
 
 func TestMain(m *testing.M) {
+	flag.Parse()
+	// The tests mostly wait, so more of them fit side by side than there are CPUs.
+	// A -parallel on the command line that differs from the default wins.
+	if p := flag.Lookup("test.parallel"); p.Value.String() == p.DefValue {
+		p.Value.Set(strconv.Itoa(2 * runtime.GOMAXPROCS(0)))
+	}
 	os.Exit(func() int {
 		dir, err := os.MkdirTemp("", "pfbin")
 		if err != nil {
