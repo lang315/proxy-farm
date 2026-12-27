@@ -23,6 +23,7 @@ type network struct {
 	exits map[string]string
 	drops map[int]context.CancelCauseFunc // ends the connection of an online Port
 	tries map[int][]string
+	valid int64 // the Servers refuse credentials from before this
 }
 
 // newNetwork has the Ports 1, 2 and so on, each on the Server with its number,
@@ -38,7 +39,7 @@ func newNetwork(t *testing.T, ports, servers int) *network {
 	for i := range ports {
 		state.Ports = append(state.Ports, store.Port{Number: i + 1, Location: "loc", LocationKey: "L", Server: all[i], On: true})
 	}
-	return &network{testPorts(t, state), map[string]error{}, map[string]string{}, map[int]context.CancelCauseFunc{}, map[int][]string{}}
+	return &network{testPorts(t, state), map[string]error{}, map[string]string{}, map[int]context.CancelCauseFunc{}, map[int][]string{}, 0}
 }
 
 // run starts a Port. A connection that gets no answer fails after 90 s.
@@ -51,7 +52,15 @@ func (n *network) run(number int) *live {
 		if err := n.starts.Wait(ctx); err != nil {
 			return err
 		}
-		n.set(func() { n.tries[number] = append(n.tries[number], port.Server); err = n.fails[port.Server] })
+		if _, _, err := n.credentials(l); err != nil {
+			return err
+		}
+		n.set(func() {
+			n.tries[number] = append(n.tries[number], port.Server)
+			if err = n.fails[port.Server]; l.credentialsAt < n.valid {
+				err = errRefused
+			}
+		})
 		if errors.Is(err, errTimeout) {
 			time.Sleep(connectTimeout)
 		}
@@ -249,7 +258,9 @@ func TestRefused(t *testing.T) {
 		time.Sleep(time.Hour)
 		n.want(t, "a new Server", 1, "s1 s3 s4", stateOnline, "")
 
-		// So are the refused ones, after 7 days.
+		// So are the refused ones, after 7 days. The credentials are new enough to
+		// be good.
+		n.set(func() { n.account.state.Device.CredentialsAt = time.Now().UnixMilli() })
 		n.fail(errRefused, "s4")
 		n.fail(nil, "s1", "s3")
 		n.drop(1)

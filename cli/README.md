@@ -58,6 +58,16 @@ state directory: signing in again with the same one reuses its Device, but **if 
 delete the state directory, the next sign-in uses another slot**. `pfarm` cannot
 release a slot.
 
+You sign in once. `pfarm serve` then renews the sign-in by itself, also after a restart:
+the token about twice a day, and the Device password when it is 7 days old and every Port
+is off, or when Servers refuse it. If you remove the Device from your HMA license, `pfarm`
+registers again and its Ports reconnect.
+
+If HMA refuses to renew the sign-in, for example because the subscription has ended,
+`pfarm ls` says so. Ports that are online stay online as long as HMA lets them. `pfarm`
+itself asks again only every 6 hours; `pfarm start all` tries at once, and so does
+`pfarm login` once you have a valid license.
+
 ## Add Ports
 
 ```bash
@@ -92,8 +102,9 @@ Server of the same Location, never to another Location, when its own
 
 - does not answer: two attempts in a row, or one if the Port was never online on it. That
   Server is left out for 2 hours.
-- refuses the credentials. That Server is left out for 7 days, or until the next
-  `pfarm login`.
+- refuses the credentials. That Server is left out for 7 days, or until `pfarm` gets new
+  credentials. If the Device password may be the reason, `pfarm` gets a new one first, at
+  most every 6 hours, and does not hold it against the Server.
 - gives it the exit IP that another Port already has.
 
 When several Ports lose their connection within 15 seconds, the network is the likely

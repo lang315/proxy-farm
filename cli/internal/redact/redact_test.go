@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -27,5 +28,18 @@ func TestString(t *testing.T) {
 	}
 	if got := String("a absent cab"); got != "a absent cab" {
 		t.Errorf("plain text changed: %q", got)
+	}
+}
+
+func TestTokensDoNotPileUp(t *testing.T) {
+	for i := range 1000 {
+		Add("the-same-key-again")
+		AddToken(fmt.Sprintf("opaque-token-%d.", i))
+	}
+	if len(known) > 10 || len(tokens) != maxTokens {
+		t.Errorf("%d values and %d tokens", len(known), len(tokens))
+	}
+	if got := String("opaque-token-999. opaque-token-990."); strings.Contains(got, "opaque") {
+		t.Errorf("String = %q", got)
 	}
 }

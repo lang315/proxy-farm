@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lang315/proxy-farm/cli/internal/engine"
+	"github.com/lang315/proxy-farm/cli/internal/hma"
 	"github.com/lang315/proxy-farm/cli/internal/pool"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
@@ -120,6 +121,13 @@ func (p *ports) place(ctx context.Context, number int) (store.Port, error) {
 	if err := ctx.Err(); err != nil {
 		return port, err
 	}
+	// Without a new sign-in there is no new password, and the Servers refuse the
+	// one there is: do not bother them with it.
+	if l := p.live[number]; l != nil && l.refusals > 0 {
+		if err := p.account.denied(); err != nil {
+			return port, err
+		}
+	}
 	server, err := p.choose(p.account.state, port)
 	if err != nil || server == port.Server {
 		return port, err
@@ -144,10 +152,15 @@ func (p *ports) connected(ctx context.Context, number int, l *live, exitIP strin
 	p.health.Revive(p.port(number).Server)
 	if err := p.change(number, func(port *store.Port, known []store.Server) []store.Server {
 		port.Proven = true
+		// The credentials are good, so those Servers do not want this Device.
+		for _, server := range l.refusedBy {
+			known = pool.Refuse(known, server, time.Now())
+		}
 		return pool.Accepted(known, port.Server, time.Now())
 	}); err != nil {
 		log.Printf("cannot save that Port %d is online: %v", number, err)
 	}
+	l.refusals, l.refusedBy = 0, nil
 	return nil
 }
 
@@ -170,15 +183,9 @@ func (p *ports) judge(number int, l *live, err error) {
 	port, dropped := p.port(number), l.state == stateOnline
 	switch {
 	case errors.Is(err, errRefused):
-		// A stale Device password looks the same. Whatever tells the two apart
-		// belongs here, before the Server is marked. A refusal does not start an
-		// Incident: the network works if the Server can refuse.
-		if dropped || p.health.Incident(now) {
-			return
-		}
-		if err := p.change(number, func(port *store.Port, known []store.Server) []store.Server {
-			return pool.Refuse(known, port.Server, now)
-		}); err != nil {
+		// A refusal does not start an Incident: the network works if the Server can
+		// refuse.
+		if err := p.judgeRefusal(number, l, now); err != nil {
 			log.Printf("cannot save that a Server refused Port %d: %v", number, err)
 		}
 	case errors.Is(err, errSameExitIP):
@@ -230,13 +237,23 @@ func (p *ports) discover(ctx context.Context, keys []string) map[string]error {
 		return failed
 	}
 	a := p.account
-	token, tenant, err := a.session(ctx)
+	token, tenant, err := a.session(ctx, "")
+	renewed := false
 	for _, key := range keys {
 		if failed[key] = err; err != nil {
 			continue
 		}
 		var servers []string
-		if servers, failed[key] = a.hma.Discover(ctx, tenant, token, key); failed[key] == nil {
+		servers, failed[key] = a.hma.Discover(ctx, tenant, token, key)
+		if errors.Is(failed[key], hma.ErrUnauthorized) && !renewed {
+			renewed = true
+			if token, tenant, err = a.session(ctx, token); err != nil {
+				failed[key] = err
+				continue
+			}
+			servers, failed[key] = a.hma.Discover(ctx, tenant, token, key)
+		}
+		if failed[key] == nil {
 			failed[key] = p.learn(key, servers)
 		}
 	}
@@ -257,7 +274,8 @@ func (p *ports) learn(key string, servers []string) error {
 
 // rediscover asks again every 10 minutes for the Locations of the Ports that
 // run, and for no others. After a failure it waits twice as long each time, up
-// to 2 hours, so that neither an outage nor a refused sign-in is hammered.
+// to 2 hours, so that an outage is not hammered, and longer after a refused
+// sign-in. It also replaces old credentials.
 func (p *ports) rediscover(ask func(ctx context.Context, keys []string) map[string]error) {
 	every := discoverEvery / p.speed
 	for wait := every; ; {
@@ -267,9 +285,16 @@ func (p *ports) rediscover(ask func(ctx context.Context, keys []string) map[stri
 			return
 		}
 		wait = every * min(2*wait/every, 12)
+		p.refetchOld(p.ctx)
+		keys := p.locationsInUse()
 		var problem error
-		for _, err := range ask(p.ctx, p.locationsInUse()) {
-			problem = cmp.Or(problem, err)
+		if len(keys) > 0 {
+			p.set(func() { problem = p.account.denied() })
+		}
+		if problem == nil {
+			for _, err := range ask(p.ctx, keys) {
+				problem = cmp.Or(problem, err)
+			}
 		}
 		if problem == nil {
 			wait = every

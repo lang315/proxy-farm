@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/lang315/proxy-farm/cli/internal/hma"
-	"github.com/lang315/proxy-farm/cli/internal/pool"
 	"github.com/lang315/proxy-farm/cli/internal/redact"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
@@ -27,7 +26,7 @@ type account struct {
 	dir string
 	hma *hma.Client
 
-	// turn makes login, logout and getting a token take turns; it is held while
+	// turn makes login, logout and renewing the sign-in take turns; it is held while
 	// HMA answers. Take it before mu.
 	turn sync.Mutex
 
@@ -39,6 +38,10 @@ type account struct {
 	state       store.State
 	secrets     store.Secrets
 	accessToken string // in memory only
+	tokenAt     time.Time
+
+	// renewed is called under mu when there are new credentials.
+	renewed func()
 }
 
 func openAccount(dir string, state store.State, hmaURL string) (*account, error) {
@@ -50,11 +53,12 @@ func openAccount(dir string, state store.State, hmaURL string) (*account, error)
 	if err != nil {
 		return nil, err
 	}
-	redact.Add(secrets.LicenseKey, secrets.DevicePassword, secrets.RefreshToken, secrets.ProxyPassword)
+	redact.Add(secrets.LicenseKey, secrets.DevicePassword, secrets.ProxyPassword)
+	redact.AddToken(secrets.RefreshToken)
 	if d := state.Device; d != nil {
 		redact.Add(d.UDID, d.ContainerID)
 	}
-	return &account{dir: dir, hma: client, state: state, secrets: secrets}, nil
+	return &account{dir: dir, hma: client, state: state, secrets: secrets, renewed: func() {}}, nil
 }
 
 func (a *account) snapshot() (store.State, store.Secrets) {
@@ -115,53 +119,10 @@ func (a *account) register(ctx context.Context, key string) error {
 	defer a.mu.Unlock()
 	secrets := store.Secrets{LicenseKey: key, DevicePassword: r.Password, RefreshToken: r.RefreshToken, ProxyPassword: cmp.Or(a.secrets.ProxyPassword, rand.Text())}
 	redact.Add(secrets.ProxyPassword)
-	next := a.state
-	next.Pools = pool.Forgive(next.Pools)
-	next.Device = &store.Device{Tenant: r.Tenant, ContainerID: r.ContainerID, UDID: r.DeviceUDID, CA: r.CA, CredentialsAt: time.Now().UnixMilli()}
-	if err := store.SaveSecrets(a.dir, secrets); err != nil {
+	device := store.Device{Tenant: r.Tenant, ContainerID: r.ContainerID, UDID: r.DeviceUDID, CA: r.CA, CredentialsAt: time.Now().UnixMilli()}
+	if err := a.adopt(secrets, device); err != nil {
 		return err
 	}
-	if err := a.save(next); err != nil {
-		// Put the old secrets back, so that they still match the old Device.
-		if a.secrets == (store.Secrets{}) {
-			return errors.Join(err, store.DeleteSecrets(a.dir))
-		}
-		return errors.Join(err, store.SaveSecrets(a.dir, a.secrets))
-	}
-	a.secrets, a.accessToken = secrets, r.AccessToken
+	a.accessToken, a.tokenAt = r.AccessToken, time.Now().Round(0)
 	return nil
-}
-
-// session returns an access token that is still good for a while, and the
-// tenant it belongs to. Without one it associates the License again, which HMA
-// answers with the same Device.
-func (a *account) session(ctx context.Context) (token, tenant string, err error) {
-	a.turn.Lock()
-	defer a.turn.Unlock()
-	a.mu.Lock()
-	state, secrets, token := a.state, a.secrets, a.accessToken
-	a.mu.Unlock()
-	if state.Device == nil {
-		return "", "", errNotSignedIn
-	}
-	if time.Until(hma.Expiry(token)) > 5*time.Minute {
-		return token, state.Device.Tenant, nil
-	}
-	s, err := a.hma.Associate(ctx, secrets.LicenseKey, state.Fingerprint, state.Device.Tenant, state.Device.ContainerID)
-	if err != nil {
-		return "", "", err
-	}
-	if s.DeviceUDID != state.Device.UDID {
-		return "", "", errors.New("HMA returned a different Device for this License, so the stored credentials are no longer valid; run: pfarm login")
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	secrets = a.secrets
-	secrets.RefreshToken = s.RefreshToken
-	// Saved before the access token is used: a refresh token works only once.
-	if err := store.SaveSecrets(a.dir, secrets); err != nil {
-		return "", "", err
-	}
-	a.secrets, a.accessToken = secrets, s.AccessToken
-	return s.AccessToken, state.Device.Tenant, nil
 }

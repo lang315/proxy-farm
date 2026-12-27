@@ -55,7 +55,12 @@ type Device struct {
 	ContainerID   string `json:"containerId"`
 	UDID          string `json:"udid"`
 	CA            string `json:"ca"`            // PEM, signs the VPN servers' certificate
-	CredentialsAt int64  `json:"credentialsAt"` // Unix ms
+	CredentialsAt int64  `json:"credentialsAt"` // Unix ms; 0 if the password may not be this Device's
+	// Problem is why HMA refused to renew the sign-in; empty once it did. serve
+	// does not ask again by itself before RetryAt, in Unix ms. Both outlive serve,
+	// so that a crash loop cannot sign in over and over.
+	Problem string `json:"problem,omitempty"`
+	RetryAt int64  `json:"retryAt,omitempty"`
 }
 
 // Dir is PFARM_STATE_DIR, or the per-user default of the platform.

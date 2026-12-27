@@ -53,11 +53,13 @@ func (s Selection) indexes(all []store.Port) ([]int, error) {
 // Port keeps its Server unless another switched-on Port has taken it or it is
 // not usable. One that waits for its back-off is tried now.
 func (p *ports) start(ctx context.Context, in Selection) ([]Outcome, error) {
+	p.account.tryNow()
 	keys, err := p.needServers(in)
 	if err != nil {
 		return nil, err
 	}
 	undiscovered := p.discover(ctx, keys)
+	p.refetchOld(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, err // the client is gone: switch nothing on
 	}

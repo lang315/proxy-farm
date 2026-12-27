@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,9 @@ var (
 	ErrRejected  = errors.New("rejected by HMA")
 	ErrNetwork   = errors.New("network problem")
 	ErrResponse  = errors.New("unexpected answer from HMA")
+
+	// ErrUnauthorized is the ErrRejected of a token that HMA does not accept.
+	ErrUnauthorized = fmt.Errorf("%w", ErrRejected)
 )
 
 type Client struct {
@@ -109,12 +113,15 @@ func (c *Client) Register(ctx context.Context, key, fingerprint, tenant string) 
 	if r.Session, err = c.Associate(ctx, key, fingerprint, tenant, r.ContainerID); err != nil {
 		return r, err
 	}
-	r.Tenant = tenant
 	// The backend echoes the tenant it really bound the Device under.
-	if m := udidTenant.FindStringSubmatch(r.DeviceUDID); m != nil {
-		r.Tenant = m[1]
-	}
+	r.Tenant = TenantOf(r.DeviceUDID, tenant)
+	r.Password, r.CA, err = c.Credentials(ctx, r.Tenant, r.DeviceUDID, r.AccessToken)
+	return r, err
+}
 
+// Credentials fetches the VPN password and CA certificate of a Device. The
+// password is a new one each time and replaces the one before.
+func (c *Client) Credentials(ctx context.Context, tenant, udid, accessToken string) (password, ca string, err error) {
 	var passage struct {
 		Status struct {
 			Code    int    `json:"code"`
@@ -128,22 +135,60 @@ func (c *Client) Register(ctx context.Context, key, fingerprint, tenant string) 
 			} `json:"credentials"`
 		} `json:"data"`
 	}
-	header := seHeader(r.Tenant)
-	header["Authorization"] = []string{"Bearer " + r.AccessToken}
-	address := c.api + "/passage/v6/devices/" + url.PathEscape(r.DeviceUDID) + "/credentials"
+	header := seHeader(tenant)
+	header["Authorization"] = []string{"Bearer " + accessToken}
+	address := c.api + "/passage/v6/devices/" + url.PathEscape(udid) + "/credentials"
 	if err := c.call(ctx, "credentials", "PUT", address, header, []byte("null"), &passage); err != nil {
-		return r, err
+		return "", "", err
 	}
 	credentials := passage.Data.Credentials
 	redact.Add(credentials.Password)
 	if passage.Status.Code != 0 {
-		return r, fmt.Errorf("%w: credentials status %d: %s", ErrRejected, passage.Status.Code, passage.Status.Message)
+		return "", "", fmt.Errorf("%w: credentials status %d: %s", ErrRejected, passage.Status.Code, passage.Status.Message)
 	}
 	if credentials.DeviceUDID == "" || credentials.Password == "" || credentials.CA == "" {
-		return r, fmt.Errorf("%w: the credentials are incomplete", ErrResponse)
+		return "", "", fmt.Errorf("%w: the credentials are incomplete", ErrResponse)
 	}
-	r.Password, r.CA = credentials.Password, credentials.CA
-	return r, nil
+	return credentials.Password, credentials.CA, nil
+}
+
+// Renew trades the refresh token of a Device for a new pair of tokens. The old
+// one is spent as soon as HMA has seen it, even if the answer gets lost.
+func (c *Client) Renew(ctx context.Context, tenant, udid, refreshToken string) (Session, error) {
+	body := struct {
+		GrantType    string `json:"grant_type"`
+		RefreshToken string `json:"refresh_token"`
+	}{"refresh_token", refreshToken}
+	header := seHeader(tenant)
+	header["Authorization"] = []string{"Basic " + base64.StdEncoding.EncodeToString([]byte("nsv:"+udid))}
+	type tokens struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	// The app reads the tokens at the top level; the usual envelope works too.
+	var answer struct {
+		tokens
+		Data tokens `json:"data"`
+	}
+	if err := c.call(ctx, "sign-in renewal", "POST", c.api+"/elysium/v1/renew", header, marshal(body), &answer); err != nil {
+		return Session{}, err
+	}
+	if answer.AccessToken == "" {
+		answer.tokens = answer.Data
+	}
+	redact.AddToken(answer.AccessToken, answer.RefreshToken)
+	if answer.AccessToken == "" || answer.RefreshToken == "" {
+		return Session{}, fmt.Errorf("%w: the sign-in renewal lacks the tokens", ErrResponse)
+	}
+	return Session{udid, answer.AccessToken, answer.RefreshToken}, nil
+}
+
+// TenantOf reads the tenant that a Device is bound under from its id.
+func TenantOf(udid, fallback string) string {
+	if m := udidTenant.FindStringSubmatch(udid); m != nil {
+		return m[1]
+	}
+	return fallback
 }
 
 // Associate binds the Device of fingerprint to the License again. HMA answers
@@ -170,7 +215,8 @@ func (c *Client) Associate(ctx context.Context, key, fingerprint, tenant, contai
 	if err := c.call(ctx, "device registration", "POST", c.api+"/aladdin/v1/authorization/associate-license", header, marshal(body), &token); err != nil {
 		return Session{}, err
 	}
-	redact.Add(token.DeviceUDID, token.AccessToken, token.RefreshToken)
+	redact.Add(token.DeviceUDID)
+	redact.AddToken(token.AccessToken, token.RefreshToken)
 	if token.DeviceUDID == "" || token.AccessToken == "" || token.RefreshToken == "" {
 		return Session{}, fmt.Errorf("%w: device registration lacks the Device or its tokens", ErrResponse)
 	}
@@ -246,6 +292,8 @@ func (c *Client) call(ctx context.Context, step, method, address string, header 
 	switch code := response.StatusCode; {
 	case code >= 500:
 		return fmt.Errorf("%w: HMA answered HTTP %d during %s", ErrNetwork, code, step)
+	case code == 401 || code == 403:
+		return fmt.Errorf("%w: HTTP %d during %s", ErrUnauthorized, code, step)
 	case code < 200 || code >= 300:
 		return fmt.Errorf("%w: HTTP %d during %s", ErrRejected, code, step)
 	}

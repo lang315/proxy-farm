@@ -647,63 +647,6 @@ func TestNothingSensitiveOnDisk(t *testing.T) {
 	scan("stopped")
 }
 
-func TestTokenAfterRestart(t *testing.T) {
-	t.Parallel()
-	f := newFarm(t)
-	if r := pfarm(t, f.dir, "locations"); r.code != 0 {
-		t.Fatalf("locations = %+v", r)
-	}
-	paths := func() (paths []string) {
-		for _, c := range f.hma.take() {
-			paths = append(paths, c.path)
-		}
-		return paths
-	}
-	paths()
-	restart := func() { f.serve.stop(t, os.Interrupt); f.start(t) }
-	saved := func() any { return readJSON(t, filepath.Join(f.dir, "secrets.json"))["refreshToken"] }
-
-	// No token in memory: associate again, with the same fingerprint, and save
-	// the refresh token before the access token is used.
-	restart()
-	f.hma.setSession(udid, expiredToken, "refresh-second")
-	savedFirst := make(chan any, 1)
-	f.hma.setFail(discoverPath, func(w http.ResponseWriter, r *http.Request) {
-		savedFirst <- saved()
-		w.WriteHeader(503)
-	})
-	wantFailure(t, pfarm(t, f.dir, "add", "us-ny-new-york"), "network problem")
-	if got := paths(); !slices.Equal(got, []string{associatePath, discoverPath}) {
-		t.Fatalf("calls = %v", got)
-	}
-	if got := <-savedFirst; got != "refresh-second" {
-		t.Errorf("refresh token at discovery: %v", got)
-	}
-	if rows := f.ls(t); len(rows) != 0 {
-		t.Errorf("rows = %+v", rows)
-	}
-
-	// That token has expired, so the next add gets another one, and keeps it.
-	f.hma.setFail("", nil)
-	f.hma.setSession(udid, accessToken, "refresh-second")
-	for i, want := range [][]string{{associatePath, discoverPath}, {discoverPath}} {
-		if r := pfarm(t, f.dir, "add", "us-ny-new-york"); r.code != 0 {
-			t.Fatalf("add = %+v", r)
-		}
-		if got := paths(); !slices.Equal(got, want) {
-			t.Errorf("add %d: calls = %v, want %v", i+1, got, want)
-		}
-	}
-
-	// Another Device: its credentials are not ours.
-	restart()
-	f.hma.setSession(strings.Replace(udid, "ABAB", "CDCD", 1), accessToken, "refresh-third")
-	wantFailure(t, pfarm(t, f.dir, "add", "us-ny-new-york"), "different Device")
-	if saved() != "refresh-second" || len(f.ls(t)) != 2 {
-		t.Errorf("refresh token = %v, rows = %+v", saved(), f.ls(t))
-	}
-}
-
 func TestAddNeedsLogin(t *testing.T) {
 	t.Parallel()
 	f := newFarm(t)

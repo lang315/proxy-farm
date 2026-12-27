@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,7 @@ const (
 	passagePath   = "/passage/v6/devices/"
 	geosPath      = "/discovery/v12/geos"
 	discoverPath  = "/discovery/v9/discover"
+	renewPath     = "/elysium/v1/renew"
 )
 
 var udid = "U1." + tenant + ".hma101." + strings.Repeat("AB", 32)
@@ -51,6 +53,9 @@ type fakeHMA struct {
 	fail map[string]http.HandlerFunc
 	// session answers the next associations.
 	session object
+	// refresh is the refresh token that the next renewal takes; it works once.
+	refresh  string
+	renewals int
 	// servers are the OpenVPN Servers of each location_key.
 	servers map[string][]string
 }
@@ -75,7 +80,21 @@ func newFakeHMA(t *testing.T) *fakeHMA {
 	f.mux.HandleFunc("POST "+associatePath, func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		f.refresh = f.session["refresh_token"].(string)
 		reply(w, f.session)
+	})
+	f.mux.HandleFunc("POST "+renewPath, func(w http.ResponseWriter, r *http.Request) {
+		var in object
+		json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if in["grant_type"] != "refresh_token" || in["refresh_token"] != f.refresh {
+			w.WriteHeader(401)
+			return
+		}
+		f.renewals++
+		f.refresh = "refresh-renewed-" + strconv.Itoa(f.renewals)
+		reply(w, object{"access_token": f.session["access_token"], "refresh_token": f.refresh})
 	})
 	f.mux.HandleFunc("PUT "+passagePath+"{udid}/credentials", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{"status": map[string]any{"code": 0}, "data": map[string]any{"credentials": map[string]any{

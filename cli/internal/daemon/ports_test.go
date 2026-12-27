@@ -20,11 +20,12 @@ var errDown = errors.New("down")
 
 func testPorts(t *testing.T, state store.State) *ports {
 	t.Helper()
-	state.Device = &store.Device{}
+	state.Device = &store.Device{CredentialsAt: time.Now().UnixMilli()}
 	a, err := openAccount(t.TempDir(), state, "http://127.0.0.1:1")
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.secrets.LicenseKey = "TEST00-TEST11-TEST22"
 	return newPorts(t.Context(), a, nil, "", DefaultListen, 12, Options{})
 }
 

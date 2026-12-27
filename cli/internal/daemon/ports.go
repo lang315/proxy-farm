@@ -100,6 +100,8 @@ type ports struct {
 	starts    *pace.Starts
 	processes *engine.Registry
 	health    *pool.Health // guarded by account.mu
+	// fetch is account.fetchCredentials, or what a test puts in its place.
+	fetch func(ctx context.Context, needed func() bool) error
 
 	// ctx ends when serve stops, not when the client of an `add` goes away.
 	ctx    context.Context
@@ -130,6 +132,11 @@ type live struct {
 	misses   int                // failed connects in a row to a Server that may be dead
 	next     time.Time          // of the next attempt, while retrying
 	wake     context.CancelFunc // ends the wait for it
+
+	// What refused has seen since the Port was online or got new credentials.
+	credentialsAt int64    // of the latest connection; see store.Device
+	refusals      int      // in a row
+	refusedBy     []string // the Servers
 }
 
 // settle needs account.mu.
@@ -164,7 +171,13 @@ func (l *live) renew() {
 	if l.state == stateOnline || !l.isSettled() {
 		return
 	}
-	l.failures, l.settled = 0, make(chan struct{})
+	l.settled = make(chan struct{})
+	l.retryNow()
+}
+
+// retryNow starts the back-off over and ends a wait for it. It needs account.mu.
+func (l *live) retryNow() {
+	l.failures = 0
 	if l.state == stateRetrying || l.state == stateFailed {
 		l.state, l.next = stateQueued, time.Time{}
 		l.wake()
@@ -186,7 +199,9 @@ func newPorts(ctx context.Context, a *account, l *locations, bin, listen string,
 		speed:    time.Duration(speed),
 		live:     map[int]*live{},
 		health:   pool.NewHealth(),
+		fetch:    a.fetchCredentials,
 	}
+	a.renewed = p.renewed
 	if o.ExitIPServices != nil {
 		p.services = o.ExitIPServices
 	}
@@ -226,6 +241,9 @@ func (p *ports) row(port store.Port) Port {
 	row := Port{Number: port.Number, Location: port.Location, State: stateStopped}
 	if l := p.live[port.Number]; l != nil && port.On {
 		row.State, row.ExitIP, row.LastError = l.state, l.exitIP, l.lastError
+		if d := p.account.state.Device; d != nil && row.LastError == "" {
+			row.LastError = d.Problem // it still works, but not for long
+		}
 		var wait time.Duration
 		switch l.state {
 		case stateRetrying:
@@ -251,6 +269,7 @@ func (p *ports) add(ctx context.Context, in AddRequest) (AddResult, error) {
 	if in.Count < 1 {
 		return AddResult{}, errors.New("the number of Ports must be at least 1")
 	}
+	p.account.tryNow()
 	location, err := p.locations.find(ctx, in.Location)
 	if err != nil {
 		return AddResult{}, err
@@ -258,6 +277,7 @@ func (p *ports) add(ctx context.Context, in AddRequest) (AddResult, error) {
 	if err := p.discover(ctx, []string{location.Key})[location.Key]; err != nil {
 		return AddResult{}, err
 	}
+	p.refetchOld(ctx)
 	runs, short, err := p.create(location, in.Count)
 	if err != nil {
 		return AddResult{}, err
@@ -406,6 +426,9 @@ func (p *ports) set(change func()) {
 func (p *ports) keep(ctx context.Context, number int, l *live, hold func() error) {
 	for {
 		err := hold()
+		if errors.Is(err, errRefused) {
+			err = p.refused(ctx, number, l, err)
+		}
 		wait, delay := p.failed(ctx, number, l, err)
 		if wait == nil {
 			return
@@ -433,7 +456,10 @@ func (p *ports) failed(ctx context.Context, number int, l *live, err error) (wai
 		return nil, 0
 	}
 	p.judge(number, l, err)
-	why, stuck := p.outlook(number, err.Error())
+	why, stuck := err.Error(), isSignInError(err)
+	if !stuck {
+		why, stuck = p.outlook(number, why)
+	}
 	l.state, l.lastError = stateRetrying, redact.String(why)
 	if stuck {
 		// It looks again after each back-off, without an attempt while there is
@@ -530,9 +556,9 @@ func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engin
 	if !engine.PortFree(port.Number) {
 		return nil, config, errPortTaken
 	}
-	state, secrets := p.account.snapshot()
-	if state.Device == nil {
-		return nil, config, errNotSignedIn
+	device, secrets, err := p.credentials(l)
+	if err != nil {
+		return nil, config, err
 	}
 	controlPort, err := engine.ControlPort()
 	if err != nil {
@@ -543,7 +569,7 @@ func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engin
 	cryptorand.Read(key) // never fails
 	controlSecret := hex.EncodeToString(key)
 	config = engine.Config{
-		Server: port.Server, Username: state.Device.UDID, Password: secrets.DevicePassword, CA: state.Device.CA,
+		Server: port.Server, Username: device.UDID, Password: secrets.DevicePassword, CA: device.CA,
 		Listen: p.listen, Port: port.Number, ProxyUser: proxyUser, ProxyPassword: secrets.ProxyPassword,
 		ControlPort: controlPort, ControlSecret: controlSecret,
 	}
