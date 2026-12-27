@@ -262,3 +262,44 @@ func TestOldCredentials(t *testing.T) {
 		n.close()
 	})
 }
+
+// HMA has returned a different Device. An online Port keeps its connection, and
+// after a drop it comes back on the new Device, on its own Server.
+func TestOnlinePortMovesToNewDevice(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		n := newNetwork(t, 2, 4)
+		defer n.close()
+		var problem error
+		fetches := n.credentialsOf(time.Hour, &problem)
+		n.run(1)
+		n.run(2)
+		time.Sleep(time.Minute)
+
+		n.goStale()
+		n.set(func() {
+			// As token does it, before the credentials of the new Device are there.
+			device := *n.account.state.Device
+			device.UDID, device.CredentialsAt = "new", 0
+			if err := n.account.adopt(n.account.secrets, device); err != nil {
+				t.Error(err)
+			}
+		})
+		time.Sleep(time.Minute)
+		n.want(t, "undisturbed", 1, "s1", stateOnline, "")
+		n.wantFetches(t, "nothing refused", fetches, 0)
+
+		n.drop(1)
+		time.Sleep(time.Minute)
+		// Refused once, and at once again with the password of the new Device,
+		// although the other Port is online.
+		n.want(t, "after the drop", 1, "s1 s1 s1", stateOnline, "")
+		n.want(t, "the other Port", 2, "s2", stateOnline, "")
+		n.wantFetches(t, "after the drop", fetches, 1)
+		n.wantRefused(t, "after the drop", "")
+		n.set(func() {
+			if n.udids[1] != "new" || n.udids[2] != "" {
+				t.Errorf("Devices = %v", n.udids)
+			}
+		})
+	})
+}

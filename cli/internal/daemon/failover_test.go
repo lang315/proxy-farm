@@ -23,7 +23,8 @@ type network struct {
 	exits map[string]string
 	drops map[int]context.CancelCauseFunc // ends the connection of an online Port
 	tries map[int][]string
-	valid int64 // the Servers refuse credentials from before this
+	valid int64          // the Servers refuse credentials from before this
+	udids map[int]string // the Device of each Port's latest connection
 }
 
 // newNetwork has the Ports 1, 2 and so on, each on the Server with its number,
@@ -39,7 +40,7 @@ func newNetwork(t *testing.T, ports, servers int) *network {
 	for i := range ports {
 		state.Ports = append(state.Ports, store.Port{Number: i + 1, Location: "loc", LocationKey: "L", Server: all[i], On: true})
 	}
-	return &network{testPorts(t, state), map[string]error{}, map[string]string{}, map[int]context.CancelCauseFunc{}, map[int][]string{}, 0}
+	return &network{testPorts(t, state), map[string]error{}, map[string]string{}, map[int]context.CancelCauseFunc{}, map[int][]string{}, 0, map[int]string{}}
 }
 
 // run starts a Port. A connection that gets no answer fails after 90 s.
@@ -52,10 +53,12 @@ func (n *network) run(number int) *live {
 		if err := n.starts.Wait(ctx); err != nil {
 			return err
 		}
-		if _, _, err := n.credentials(l); err != nil {
+		device, _, err := n.credentials(l)
+		if err != nil {
 			return err
 		}
 		n.set(func() {
+			n.udids[number] = device.UDID
 			n.tries[number] = append(n.tries[number], port.Server)
 			if err = n.fails[port.Server]; l.credentialsAt < n.valid {
 				err = errRefused
