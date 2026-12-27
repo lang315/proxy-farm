@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -40,5 +41,20 @@ func TestSaveLoad(t *testing.T) {
 	}
 	if got, err := Load(dir); err != nil || !reflect.DeepEqual(got, s) {
 		t.Errorf("Load = %+v, %v", got, err)
+	}
+}
+
+func TestCheckRefusesOtherOwner(t *testing.T) {
+	dir := "/" // root's
+	if os.Geteuid() == 0 {
+		dir = t.TempDir()
+		if err := os.Chown(dir, 12345, -1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, check := range []func(string) error{Check, Prepare} {
+		if err := check(dir); err == nil || !strings.Contains(err.Error(), "belongs to another user") {
+			t.Errorf("err = %v", err)
+		}
 	}
 }

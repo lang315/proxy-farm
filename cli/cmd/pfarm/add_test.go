@@ -120,6 +120,7 @@ func TestStoppingServeStopsPorts(t *testing.T) {
 	}{
 		"interrupt":      {os.Interrupt, "ok", "online"},
 		"terminate":      {syscall.SIGTERM, "ok", "online"},
+		"terminal gone":  {syscall.SIGHUP, "ok", "online"},
 		"connecting":     {os.Interrupt, "silent", "connecting"},
 		"ignores SIGINT": {os.Interrupt, "stubborn", "online"},
 	} {

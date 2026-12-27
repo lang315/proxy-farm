@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -64,6 +65,25 @@ func TestCall(t *testing.T) {
 	}
 	if err := Call(ctx, path+"x", "echo", echo{}, &out); !errors.Is(err, ErrNotRunning) {
 		t.Errorf("no server = %v", err)
+	}
+}
+
+// Somebody else may have made the directory, with a socket of their own in it.
+func TestCallRefusesOpenDirectory(t *testing.T) {
+	asked := false
+	mux := http.NewServeMux()
+	Handle(mux, "login", func(context.Context, echo) (struct{}, error) { asked = true; return struct{}{}, nil })
+	path, stop := start(t, mux)
+	if err := os.Chmod(filepath.Dir(path), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	err := Call(t.Context(), path, "login", echo{"key"}, &struct{}{})
+	stop()
+	if err == nil || !strings.Contains(err.Error(), "open to other users") || asked {
+		t.Errorf("err = %v, asked %v", err, asked)
+	}
+	if err := Call(t.Context(), filepath.Join(t.TempDir(), "none", "s"), "login", echo{}, &struct{}{}); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("no directory: %v", err)
 	}
 }
 

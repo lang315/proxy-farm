@@ -84,16 +84,24 @@ func Dir() (string, error) {
 
 func SocketPath(dir string) string { return filepath.Join(dir, "pfarm.sock") }
 
-// Prepare creates dir for its owner only. An existing directory that others can
-// enter is refused rather than changed: it may be one like /tmp that the user
-// named by mistake.
+// Prepare creates dir for its owner only.
 func Prepare(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	return Check(dir)
+}
+
+// Check refuses a directory that belongs to another user or that others can
+// enter: whoever puts a socket there would be sent the license key. It is not
+// changed, because it may be one like /tmp that the user named by mistake.
+func Check(dir string) error {
 	info, err := os.Stat(dir)
 	if err != nil {
 		return err
+	}
+	if !owned(info) {
+		return fmt.Errorf("state directory %s belongs to another user; run pfarm as that user or set PFARM_STATE_DIR", dir)
 	}
 	if mode := info.Mode().Perm(); mode&0o077 != 0 {
 		return fmt.Errorf("state directory %s is open to other users (mode %04o); run: chmod 700 %q", dir, mode, dir)

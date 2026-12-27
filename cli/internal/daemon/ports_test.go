@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -255,4 +256,42 @@ func TestWatch(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+}
+
+// A full disk must not keep a Port running that the user switches off.
+func TestStopWithoutSaving(t *testing.T) {
+	for name, halt := range map[string]func(p *ports) ([]int, error){
+		"stop": func(p *ports) ([]int, error) { return p.stop(t.Context(), Selection{All: true}) },
+		"rm":   func(p *ports) ([]int, error) { return p.remove(t.Context(), Selection{All: true}) },
+	} {
+		p := testPorts(t, onePort())
+		l := p.begin(31001, func(ctx context.Context, l *live) error {
+			p.set(func() { l.online("203.0.113.1") })
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		<-l.settled
+		dir := p.account.dir
+		if err := os.Rename(dir, dir+"-gone"); err != nil {
+			t.Fatal(err)
+		}
+		if numbers, err := halt(p); err == nil || !strings.Contains(err.Error(), "could not be saved") {
+			t.Errorf("%s = %v, %v", name, numbers, err)
+		}
+		select {
+		case <-l.done:
+		default:
+			t.Errorf("%s: the Port still runs", name)
+		}
+		if row := p.only(t); row.State != stateStopped || row.ExitIP != "" || p.account.state.Ports[0].On {
+			t.Errorf("%s: row = %+v", name, row)
+		}
+		if err := os.Rename(dir+"-gone", dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := halt(p); err != nil {
+			t.Errorf("%s again: %v", name, err)
+		}
+		p.close()
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func wantFailure(t *testing.T, r result, stderr string) {
@@ -108,6 +109,7 @@ func TestOpenStateDirRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantFailure(t, pfarm(t, dir, "serve"), "chmod 700")
+	wantFailure(t, login(t, dir, licenseKey), "chmod 700")
 	if info, _ := os.Stat(dir); info.Mode().Perm() != 0o755 {
 		t.Error("serve changed the mode of a directory it did not create")
 	}
@@ -151,5 +153,26 @@ func TestUsage(t *testing.T) {
 		if r := pfarm(t, dir, args...); r.code != 2 || r.stdout != "" || r.stderr == "" {
 			t.Errorf("pfarm %v = %+v", args, r)
 		}
+	}
+}
+
+// As under nohup.
+func TestIgnoredHangup(t *testing.T) {
+	t.Parallel()
+	dir := stateDir(t)
+	cmd := command(dir, "serve")
+	cmd.Args = append([]string{"sh", "-c", `trap "" HUP; exec "$0" "$@"`, cmd.Path}, cmd.Args[1:]...)
+	cmd.Path = "/bin/sh"
+	s := startServe(t, cmd)
+	if err := s.cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.exited:
+		t.Fatalf("serve ended:\n%s", s.stderr.String())
+	case <-time.After(300 * time.Millisecond):
+	}
+	if r := pfarm(t, dir, "ls"); r.code != 0 {
+		t.Errorf("ls = %+v", r)
 	}
 }

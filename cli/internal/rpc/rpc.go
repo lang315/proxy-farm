@@ -14,10 +14,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/lang315/proxy-farm/cli/internal/redact"
+	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
 // ErrNotRunning means nothing is listening on the socket.
@@ -101,9 +103,16 @@ func Serve(ctx context.Context, l net.Listener, h http.Handler) error {
 	return nil
 }
 
-// Call sends one command and decodes its result into out.
+// Call sends one command and decodes its result into out. The directory of the
+// socket must be the user's alone: another user's serve could collect the
+// parameters, which may be the license key.
 func Call(ctx context.Context, path, name string, in, out any) error {
 	if err := checkPath(path); err != nil {
+		return err
+	}
+	if err := store.Check(filepath.Dir(path)); errors.Is(err, fs.ErrNotExist) {
+		return ErrNotRunning
+	} else if err != nil {
 		return err
 	}
 	body, err := json.Marshal(in)

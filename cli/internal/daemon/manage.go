@@ -5,6 +5,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -184,10 +185,10 @@ func (p *ports) remove(ctx context.Context, in Selection) ([]int, error) {
 
 func (p *ports) halt(ctx context.Context, in Selection, forget bool) ([]int, error) {
 	numbers, ended, err := p.switchOff(in, forget)
-	if err != nil {
+	if err := errors.Join(err, wait(ctx, ended)); err != nil {
 		return nil, err
 	}
-	return numbers, wait(ctx, ended)
+	return numbers, nil
 }
 
 func (p *ports) switchOff(in Selection, forget bool) (numbers []int, ended []<-chan struct{}, _ error) {
@@ -205,15 +206,19 @@ func (p *ports) switchOff(in Selection, forget bool) (numbers []int, ended []<-c
 		numbers = append(numbers, next.Ports[i].Number)
 		next.Ports[i].On = false
 	}
+	off := next
 	if forget {
-		next.Ports = slices.DeleteFunc(next.Ports, func(o store.Port) bool { return slices.Contains(numbers, o.Number) })
+		next.Ports = slices.DeleteFunc(slices.Clone(next.Ports), func(o store.Port) bool { return slices.Contains(numbers, o.Number) })
 	}
 	// Saved before the processes are stopped: after a crash in between, serve
 	// does not bring back what the user switched off.
-	if err := a.save(next); err != nil {
-		return nil, nil, err
+	err = a.save(next)
+	if err != nil {
+		// They stop all the same, and stay in the list until a removal is saved.
+		a.state = off
+		err = fmt.Errorf("the Ports were stopped, but that could not be saved, so the next pfarm serve may start them again: %w", err)
 	}
-	return numbers, p.cancelRuns(numbers), nil
+	return numbers, p.cancelRuns(numbers), err
 }
 
 // cancelRuns ends the runs of these Ports and returns what closes when their
