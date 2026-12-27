@@ -93,8 +93,22 @@ pfarm stop all      # start, stop and rm accept "all"
 
 `ls`, `locations` and `export` take `--json`.
 
-After `pfarm serve` restarts, the Ports are listed as `stopped`. Run
-`pfarm start all` to bring them back.
+## Restarts
+
+Stopping `pfarm serve` stops every Port but switches none off. The next `serve`, also
+after a reboot or a crash, starts the Ports that were on again, with the same Port
+number and Server, and leaves the others stopped. They start a few seconds apart and
+count against the same limit on connection attempts as before the restart, so with many
+Ports, or after many restarts, some stay `queued` for a while.
+
+A Port that cannot start says why in `pfarm ls`: you are signed out, another program
+has its number, or `--max-ports` is now lower than the number of Ports that are on (the
+lowest numbers start).
+
+If `serve` was killed, its sing-box processes may still run; the next `serve` stops
+them. It only ever stops a process that it has on record with the same process id,
+executable and start time. A second Ctrl-C (or SIGTERM) while `serve` is stopping kills
+sing-box at once.
 
 ## Change IP, also from cron
 
@@ -166,7 +180,8 @@ API stay local whatever you choose.
 | macOS | `~/Library/Application Support/pfarm/` |
 
 `PFARM_STATE_DIR` chooses another one. It holds your Ports and Device
-(`state.json`), your secrets (`secrets.json`), the Location list and sing-box.
+(`state.json`), your secrets (`secrets.json`), the sing-box processes that are running
+(`processes.json`), the Location list and sing-box.
 
 **The secrets are not encrypted.** `secrets.json` holds your license key, the Device
 password, a sign-in token and the proxy password, protected only by file permissions
@@ -188,7 +203,8 @@ These are examples to adapt.
 ```ini
 [Service]
 ExecStart=/usr/local/bin/pfarm serve
-Restart=on-failure
+# The Ports come back after each restart; systemctl stop still stops it.
+Restart=always
 
 [Install]
 WantedBy=default.target
@@ -221,5 +237,8 @@ in the path:
 ```bash
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/pfarm.plist
 ```
+
+`KeepAlive` starts `serve` again whenever it ends; to stop it, use
+`launchctl bootout gui/$(id -u)/pfarm`.
 
 `pfarm help` lists every command and option.

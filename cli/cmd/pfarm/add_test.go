@@ -150,12 +150,6 @@ func TestStoppingServeStopsPorts(t *testing.T) {
 				wantFailure(t, <-done, "stopped waiting for Port")
 			}
 
-			// Kept, and not started by itself (recovery is not part of this yet).
-			f.start(t)
-			wantRow(t, f.ls(t)[0], row{Port: f.first, State: "stopped", Location: "us-ny-new-york"})
-			if n := len(f.runs(t)); n != 1 {
-				t.Errorf("%d starts", n)
-			}
 		})
 	}
 }
@@ -440,6 +434,7 @@ func TestAttemptsSurviveRestart(t *testing.T) {
 		if r := pfarm(t, f.dir, "add", "us-ny-new-york"); r.code != 0 {
 			t.Fatalf("add = %+v", r)
 		}
+		pfarm(t, f.dir, "stop", "all") // or the next serve starts them again
 		f.serve.stop(t, os.Interrupt)
 		// Each start put it off by 10 s, from the first one on.
 		want := time.UnixMilli(f.runs(t)[0].At).Add(time.Duration(i+1) * 10 * time.Second)

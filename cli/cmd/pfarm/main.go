@@ -184,10 +184,19 @@ func run(args []string) error {
 }
 
 func serve(dir string, sb singbox.Source, listen string, maxPorts int) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	context.AfterFunc(ctx, stop) // a second signal kills at once
-	return daemon.Run(ctx, dir, sb, listen, maxPorts, options())
+	// Signals stay handled until serve returns, so that no second one ends it
+	// while sing-box still runs.
+	ctx, stop := context.WithCancel(context.Background())
+	hurry, kill := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-signals
+		stop()
+		<-signals
+		kill()
+	}()
+	return daemon.Run(ctx, hurry, dir, sb, listen, maxPorts, options())
 }
 
 // call sends a command to serve.

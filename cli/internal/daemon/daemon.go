@@ -7,7 +7,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 
+	"github.com/lang315/proxy-farm/cli/internal/engine"
 	"github.com/lang315/proxy-farm/cli/internal/redact"
 	"github.com/lang315/proxy-farm/cli/internal/rpc"
 	"github.com/lang315/proxy-farm/cli/internal/singbox"
@@ -30,8 +32,9 @@ const DefaultMaxPorts = 12
 // DefaultListen keeps the proxies to this machine.
 const DefaultListen = "127.0.0.1"
 
-// Run serves commands on the state directory until ctx ends.
-func Run(ctx context.Context, dir string, sb singbox.Source, listen string, maxPorts int, o Options) error {
+// Run serves commands on the state directory until ctx ends. It then stops the
+// Ports; when hurry ends too, it kills their processes instead.
+func Run(ctx, hurry context.Context, dir string, sb singbox.Source, listen string, maxPorts int, o Options) error {
 	log.SetOutput(redact.Writer(os.Stderr))
 	if err := store.Prepare(dir); err != nil {
 		return err
@@ -48,6 +51,11 @@ func Run(ctx context.Context, dir string, sb singbox.Source, listen string, maxP
 	if err := store.Save(dir, state); err != nil {
 		return err
 	}
+	// Before any Port starts: what a killed serve left holds their numbers.
+	processes := engine.OpenRegistry(filepath.Join(dir, "processes.json"))
+	processes.Reap()
+	defer context.AfterFunc(hurry, processes.Kill)()
+	defer context.AfterFunc(ctx, func() { log.Print("stopping the Ports; a second signal kills them at once") })()
 	// Before the socket: no command is accepted without a usable sing-box.
 	bin, err := sb.Ensure(ctx, dir)
 	if ctx.Err() != nil {
@@ -67,6 +75,7 @@ func Run(ctx context.Context, dir string, sb singbox.Source, listen string, maxP
 	}
 	l := &locations{account: a}
 	p := newPorts(ctx, a, l, bin, listen, maxPorts, o)
+	p.processes = processes
 	defer p.close() // before the lock is released
 	mux := http.NewServeMux()
 	rpc.Handle(mux, "login", a.login)
@@ -81,6 +90,7 @@ func Run(ctx context.Context, dir string, sb singbox.Source, listen string, maxP
 	if listen != DefaultListen {
 		log.Printf("warning: the proxies accept connections from other machines (--listen %s); SOCKS5 and HTTP send the proxy password unencrypted: use a firewall or an SSH tunnel", listen)
 	}
+	p.recover()
 	log.Printf("listening on %s", store.SocketPath(dir))
 	defer log.Print("stopped")
 	return rpc.Serve(ctx, listener, mux)

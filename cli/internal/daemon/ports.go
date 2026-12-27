@@ -86,6 +86,7 @@ type ports struct {
 	limit     int // of Ports that are switched on
 	timeout   time.Duration
 	starts    *pace.Starts
+	processes *engine.Registry
 
 	// ctx ends when serve stops, not when the client of an `add` goes away.
 	ctx    context.Context
@@ -102,6 +103,7 @@ type ports struct {
 // exitIP and lastError are guarded by account.mu.
 type live struct {
 	state, exitIP, lastError string
+	heldBack                 bool // see ports.recover
 	ctx                      context.Context
 	cancel                   context.CancelFunc
 	// settled is closed when the Port is online for the first time or has ended.
@@ -417,7 +419,7 @@ func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engin
 		Listen: p.listen, Port: port.Number, ProxyUser: proxyUser, ProxyPassword: secrets.ProxyPassword,
 		ControlPort: controlPort, ControlSecret: controlSecret,
 	}
-	process, err := engine.Start(p.bin, config.Render())
+	process, err := engine.Start(p.bin, config.Render(), p.processes)
 	if err != nil {
 		return nil, err
 	}
