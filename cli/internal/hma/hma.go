@@ -83,8 +83,16 @@ func NewFingerprint() string {
 // Registration is what joining a License yields. Password and RefreshToken are
 // secrets.
 type Registration struct {
-	Tenant, ContainerID, DeviceUDID, CA string
-	Password, RefreshToken              string
+	Tenant, ContainerID, CA string
+	Password                string
+	Session
+}
+
+// Session is what associating the License yields: the Device it is bound to and
+// its tokens. The access token lasts about 12 hours; the refresh token works
+// once.
+type Session struct {
+	DeviceUDID, AccessToken, RefreshToken string
 }
 
 var udidTenant = regexp.MustCompile(`^U1\.([0-9a-fA-F-]{36})\.`)
@@ -98,32 +106,10 @@ func (c *Client) Register(ctx context.Context, key, fingerprint, tenant string) 
 	if r.ContainerID, err = c.licenseID(ctx, key, fingerprint); err != nil {
 		return r, err
 	}
-	redact.Add(r.ContainerID, strings.ReplaceAll(r.ContainerID, "-", ""))
-
-	var token struct {
-		DeviceUDID   string `json:"device_udid"`
-		AccessToken  string `json:"access_token"`
-		RefreshToken string `json:"refresh_token"`
-	}
-	body := struct {
-		ContainerID string `json:"container_id"`
-		Fingerprint string `json:"device_fingerprint"`
-		Key         string `json:"wallet_key"`
-	}{strings.ReplaceAll(r.ContainerID, "-", ""), fingerprint, key}
-	header := seHeader(tenant)
-	header["SE-Client-Locale"] = []string{"en-US"}
-	header["SE-Operating-System-Type"] = []string{"Windows 10 Pro"}
-	header["SE-Operating-System-Version"] = []string{"10.0.19045"}
-	header["SE-Platform-ID"] = []string{"win-x86-64"}
-	header["SE-SDK-Version"] = []string{"win-" + clientVersion}
-	if err := c.call(ctx, "device registration", "POST", c.api+"/aladdin/v1/authorization/associate-license", header, marshal(body), &token); err != nil {
+	if r.Session, err = c.Associate(ctx, key, fingerprint, tenant, r.ContainerID); err != nil {
 		return r, err
 	}
-	redact.Add(token.DeviceUDID, token.AccessToken, token.RefreshToken)
-	if token.DeviceUDID == "" || token.AccessToken == "" || token.RefreshToken == "" {
-		return r, fmt.Errorf("%w: device registration lacks the Device or its tokens", ErrResponse)
-	}
-	r.DeviceUDID, r.RefreshToken, r.Tenant = token.DeviceUDID, token.RefreshToken, tenant
+	r.Tenant = tenant
 	// The backend echoes the tenant it really bound the Device under.
 	if m := udidTenant.FindStringSubmatch(r.DeviceUDID); m != nil {
 		r.Tenant = m[1]
@@ -142,8 +128,8 @@ func (c *Client) Register(ctx context.Context, key, fingerprint, tenant string) 
 			} `json:"credentials"`
 		} `json:"data"`
 	}
-	header = seHeader(r.Tenant)
-	header["Authorization"] = []string{"Bearer " + token.AccessToken}
+	header := seHeader(r.Tenant)
+	header["Authorization"] = []string{"Bearer " + r.AccessToken}
 	address := c.api + "/passage/v6/devices/" + url.PathEscape(r.DeviceUDID) + "/credentials"
 	if err := c.call(ctx, "credentials", "PUT", address, header, []byte("null"), &passage); err != nil {
 		return r, err
@@ -158,6 +144,37 @@ func (c *Client) Register(ctx context.Context, key, fingerprint, tenant string) 
 	}
 	r.Password, r.CA = credentials.Password, credentials.CA
 	return r, nil
+}
+
+// Associate binds the Device of fingerprint to the License again. HMA answers
+// with the same Device, unless it was removed from the License.
+func (c *Client) Associate(ctx context.Context, key, fingerprint, tenant, containerID string) (Session, error) {
+	container := strings.ReplaceAll(containerID, "-", "")
+	redact.Add(containerID, container)
+	body := struct {
+		ContainerID string `json:"container_id"`
+		Fingerprint string `json:"device_fingerprint"`
+		Key         string `json:"wallet_key"`
+	}{container, fingerprint, key}
+	header := seHeader(tenant)
+	header["SE-Client-Locale"] = []string{"en-US"}
+	header["SE-Operating-System-Type"] = []string{"Windows 10 Pro"}
+	header["SE-Operating-System-Version"] = []string{"10.0.19045"}
+	header["SE-Platform-ID"] = []string{"win-x86-64"}
+	header["SE-SDK-Version"] = []string{"win-" + clientVersion}
+	var token struct {
+		DeviceUDID   string `json:"device_udid"`
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := c.call(ctx, "device registration", "POST", c.api+"/aladdin/v1/authorization/associate-license", header, marshal(body), &token); err != nil {
+		return Session{}, err
+	}
+	redact.Add(token.DeviceUDID, token.AccessToken, token.RefreshToken)
+	if token.DeviceUDID == "" || token.AccessToken == "" || token.RefreshToken == "" {
+		return Session{}, fmt.Errorf("%w: device registration lacks the Device or its tokens", ErrResponse)
+	}
+	return Session(token), nil
 }
 
 func (c *Client) licenseID(ctx context.Context, key, fingerprint string) (string, error) {

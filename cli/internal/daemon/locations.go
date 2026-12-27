@@ -3,11 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -57,11 +57,10 @@ func (l *locations) list(ctx context.Context, in LocationsRequest) (LocationsRes
 
 // all returns every Location, from the cache while it is younger than 12 h.
 func (l *locations) all(ctx context.Context) ([]hma.Location, string, error) {
-	l.account.mu.Lock()
-	device := l.account.state.Device
-	l.account.mu.Unlock()
+	state, _ := l.account.snapshot()
+	device := state.Device
 	if device == nil {
-		return nil, "", errors.New("not signed in; run: pfarm login")
+		return nil, "", errNotSignedIn
 	}
 
 	l.mu.Lock()
@@ -93,4 +92,73 @@ func (l *locations) all(ctx context.Context) ([]hma.Location, string, error) {
 		log.Printf("cannot save the Location list: %v", err)
 	}
 	return list, "", nil
+}
+
+// find returns the Location with exactly this name. Any other text is an error
+// that lists close matches: a guess could pick the wrong country.
+func (l *locations) find(ctx context.Context, name string) (hma.Location, error) {
+	all, _, err := l.all(ctx)
+	if err != nil {
+		return hma.Location{}, err
+	}
+	name = strings.TrimSpace(name)
+	for _, location := range all {
+		if strings.EqualFold(location.Name, name) {
+			return location, nil
+		}
+	}
+	matches := closeMatches(all, name)
+	if len(matches) == 0 {
+		return hma.Location{}, fmt.Errorf("no Location is named %q; to list them all: pfarm locations", name)
+	}
+	const most = 10
+	more := ""
+	if len(matches) > most {
+		more = fmt.Sprintf("\n  and %d more; see: pfarm locations", len(matches)-most)
+		matches = matches[:most]
+	}
+	return hma.Location{}, fmt.Errorf("no Location is named %q; close matches:\n  %s%s", name, strings.Join(matches, "\n  "), more)
+}
+
+// closeMatches returns the names of what `locations` would list for the text,
+// or else of the Locations that differ from it by a typing mistake.
+func closeMatches(all []hma.Location, text string) []string {
+	text = strings.ToLower(text)
+	if text == "" {
+		return nil
+	}
+	var found, similar []string
+	for _, location := range all {
+		city := strings.ToLower(location.City)
+		if location.Matches(text) || strings.Contains(location.Name, text) {
+			found = append(found, location.Name)
+		} else if limit := max(1, len(text)/4); distance(text, location.Name) <= limit || distance(text, city) <= limit {
+			similar = append(similar, location.Name)
+		}
+	}
+	if len(found) > 0 {
+		return found
+	}
+	return similar
+}
+
+// distance counts the edits that turn a into b (Levenshtein).
+func distance(a, b string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := range len(a) {
+		diagonal := row[0]
+		row[0] = i + 1
+		for j := range len(b) {
+			replace := diagonal
+			if a[i] != b[j] {
+				replace++
+			}
+			diagonal = row[j+1]
+			row[j+1] = min(replace, row[j]+1, row[j+1]+1)
+		}
+	}
+	return row[len(b)]
 }

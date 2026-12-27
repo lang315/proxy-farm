@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -37,7 +38,7 @@ func TestSaveLoad(t *testing.T) {
 	if err := Save(dir, s); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Load(dir); err != nil || got != s {
+	if got, err := Load(dir); err != nil || !reflect.DeepEqual(got, s) {
 		t.Errorf("Load = %+v, %v", got, err)
 	}
 }

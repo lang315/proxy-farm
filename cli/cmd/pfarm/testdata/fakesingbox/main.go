@@ -23,6 +23,8 @@ func main() {
 			version = v
 		}
 		fmt.Print(version)
+	case "run":
+		run()
 	default:
 		fmt.Fprintf(os.Stderr, "fakesingbox: unknown command %q\n", command)
 		os.Exit(2)

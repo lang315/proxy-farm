@@ -10,7 +10,9 @@ package main
 import (
 	"cmp"
 	"os"
+	"strconv"
 
+	"github.com/lang315/proxy-farm/cli/internal/daemon"
 	"github.com/lang315/proxy-farm/cli/internal/singbox"
 )
 
@@ -22,6 +24,19 @@ func release() singbox.Release {
 	}
 }
 
-// hmaURL is the fake HMA backend. It defaults to a closed local port: a test
-// never reaches HMA.
-func hmaURL() string { return cmp.Or(os.Getenv("PFARM_TEST_HMA_URL"), "http://127.0.0.1:1") }
+// options points serve at the fakes. Without a URL they are out of reach: a test
+// never contacts HMA or a public service. The Exit IP service has a name that
+// only the fake sing-box can resolve, so a lookup beside the proxy fails.
+func options() daemon.Options {
+	number := func(name string) int {
+		n, _ := strconv.Atoi(os.Getenv(name)) // 0 keeps the real value
+		return n
+	}
+	exitIP := cmp.Or(os.Getenv("PFARM_TEST_EXIT_IP_URL"), "http://exit-ip.invalid")
+	return daemon.Options{
+		HMAURL:         cmp.Or(os.Getenv("PFARM_TEST_HMA_URL"), "http://127.0.0.1:1"),
+		ExitIPServices: []string{exitIP + "/first", exitIP + "/second", exitIP + "/third"},
+		FirstPort:      number("PFARM_TEST_FIRST_PORT"),
+		Speed:          number("PFARM_TEST_SPEED"),
+	}
+}

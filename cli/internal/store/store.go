@@ -22,6 +22,20 @@ type State struct {
 	// replaced and survives logout.
 	Fingerprint string  `json:"fingerprint,omitempty"`
 	Device      *Device `json:"device,omitempty"` // nil when signed out
+	Ports       []Port  `json:"ports,omitempty"`
+	// AttemptsFullAt is when the bucket of connection attempts is full again, in
+	// Unix ms; see pace.Bucket. It outlives serve, so that a crash loop cannot
+	// exceed the limit.
+	AttemptsFullAt int64 `json:"attemptsFullAt,omitempty"`
+}
+
+// Port is what survives a restart of serve.
+type Port struct {
+	Number      int    `json:"number"`   // for life
+	Location    string `json:"location"` // hma.Location.Name
+	LocationKey string `json:"locationKey"`
+	Server      string `json:"server"` // IPv4 address
+	On          bool   `json:"on"`     // as the user left it; also true for a failed Port
 }
 
 // Device is the non-secret part of the registration under the License.

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,9 @@ const usage = `Usage: pfarm <command>
 
 Commands:
   serve         run the main process that holds the Ports, in the foreground
+  add <location>
+                add one Port in the Location with this name and wait until it is
+                online or has failed; for the names see: pfarm locations
   ls [--json]   show every Port
   locations [--json] [filter]
                 list the Locations; filter by country code, or by the start of a
@@ -72,14 +76,14 @@ func run(args []string) error {
 	command := args[0]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	var asJSON bool
-	var singboxPath, filter string
+	var singboxPath, location string
 	switch command {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
 	case "serve":
 		flags.StringVar(&singboxPath, "sing-box", "", "")
-	case "login", "logout":
+	case "login", "logout", "add":
 	case "ls", "locations":
 		flags.BoolVar(&asJSON, "json", false, "print JSON")
 	default:
@@ -87,15 +91,15 @@ func run(args []string) error {
 	}
 	flags.Usage = func() {}
 	err := flags.Parse(args[1:])
-	if err == nil && command == "locations" && flags.NArg() > 0 {
-		// Flag parsing stops at the filter; flags may follow it too.
-		filter = flags.Arg(0)
+	if err == nil && (command == "locations" || command == "add") && flags.NArg() > 0 {
+		// Flag parsing stops at the Location; flags may follow it too.
+		location = flags.Arg(0)
 		err = flags.Parse(flags.Args()[1:])
 	}
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Print(usage)
 		return nil
-	} else if err != nil || flags.NArg() > 0 {
+	} else if err != nil || flags.NArg() > 0 || command == "add" && location == "" {
 		return errUsage
 	}
 	dir, err := store.Dir()
@@ -110,7 +114,9 @@ func run(args []string) error {
 	case "logout":
 		return logout(dir)
 	case "locations":
-		return locations(dir, filter, asJSON)
+		return locations(dir, location, asJSON)
+	case "add":
+		return add(dir, location)
 	}
 	return ls(dir, asJSON)
 }
@@ -119,7 +125,7 @@ func serve(dir string, sb singbox.Source) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	context.AfterFunc(ctx, stop) // a second signal kills at once
-	return daemon.Run(ctx, dir, sb, hmaURL())
+	return daemon.Run(ctx, dir, sb, options())
 }
 
 // call sends a command to serve.
@@ -129,6 +135,15 @@ func call(dir, name string, in, out any) error {
 		return fmt.Errorf("%w (state directory %s); start it with: pfarm serve", err, dir)
 	}
 	return err
+}
+
+func add(dir, location string) error {
+	var port daemon.Port
+	if err := call(dir, "add", daemon.AddRequest{Location: location}, &port); err != nil {
+		return err
+	}
+	fmt.Printf("Port %d is online in %s, Exit IP %s\n", port.Number, port.Location, cmp.Or(port.ExitIP, "unknown"))
+	return nil
 }
 
 func ls(dir string, asJSON bool) error {

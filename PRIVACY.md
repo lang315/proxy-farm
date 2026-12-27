@@ -134,23 +134,30 @@ user: `~/.local/state/pfarm/` on Linux (or under `$XDG_STATE_HOME`),
 
 | File | Contents |
 |---|---|
-| `state.json` | A random fingerprint that identifies this installation to HMA, and, while signed in, the registered Device: tenant, container and device ids, the OpenVPN CA certificate and when the credentials were fetched. |
+| `state.json` | A random fingerprint that identifies this installation to HMA, and, while signed in, the registered Device: tenant, container and device ids, the OpenVPN CA certificate and when the credentials were fetched. Also your Ports (Port number, Location, Server, on or off) and how many recent connection attempts count towards the limit. |
 | `locations.json` | HMA's public location list and when it was fetched. |
-| `secrets.json` | Your HMA license key, the Device password and the token-renewal (refresh) token. |
+| `secrets.json` | Your HMA license key, the Device password, the token-renewal (refresh) token and the random password of your proxies. |
 
 **Secrets are not encrypted.** `secrets.json` is protected only by its file permissions
 (`0600`). Root, anyone who can act as your user, and anyone holding a backup or disk image
 that includes it can read it. Keys, passwords, tokens and Device ids are redacted from
-`pfarm`'s logs and error messages.
+`pfarm`'s logs and error messages. sing-box configs hold these secrets too; they are passed to
+sing-box on standard input and never written to disk. sing-box's own log, which names the
+sites you visit, is not stored or shown, except for the line that explains a fatal error.
 
 **Network connections.**
 
 | Destination | When | Why | What it sees |
 |---|---|---|---|
 | `https://my-win.avast.com/v1/query/get-exact-application-licenses` | On `pfarm login` | Look up the subscription behind your license key | Your real IP, the license key and the fingerprint |
-| `https://api.se-platform.com/aladdin/v1/authorization/associate-license` | On `pfarm login` | Register this installation as its own HMA Device | Your real IP, the license key and the fingerprint |
+| `https://api.se-platform.com/aladdin/v1/authorization/associate-license` | On `pfarm login`, and on `pfarm add` when `pfarm serve` has no valid access token, such as after a restart | Register this installation as its own HMA Device, or get a new token for it | Your real IP, the license key and the fingerprint |
 | `https://api.se-platform.com/passage/v6/devices/…/credentials` | On `pfarm login` | Fetch the Device's VPN password and CA certificate | Your real IP and the Device id |
-| `https://api.se-platform.com/discovery/v12/geos` | On `pfarm locations`, when the stored list is more than 12 hours old or missing; no key or token is sent | Fetch HMA's public location list | Your real IP |
+| `https://api.se-platform.com/discovery/v12/geos` | On `pfarm locations` and `pfarm add`, when the stored list is more than 12 hours old or missing; no key or token is sent | Fetch HMA's public location list | Your real IP |
+| `https://api.se-platform.com/discovery/v9/discover` | On `pfarm add`, for the chosen Location only | Get the Location's current Servers | Your real IP, the Device's access token and the Location |
+| HMA's VPN Servers | When a Port starts and while it is online | Build the tunnel | Your real IP, the Device id and its password |
+| `https://api.ipify.org`, then `https://ifconfig.co/json`, then `https://ipinfo.io/json` | After each Port start, in this order until one answers | Learn the Port's Exit IP | The Exit IP, not yours: the request goes through the tunnel |
+| `https://www.gstatic.com/generate_204` (Google) | After a Port start, only when none of the Exit IP services answered | Check that the tunnel works | The Exit IP, not yours |
+| `https://1.1.1.1` (Cloudflare DNS over HTTPS) | While a Port is used, and for the two rows above | Resolve the names requested through the proxy | The Exit IP, not yours, and those names |
 | `https://github.com/SagerNet/sing-box/releases/download/v1.14.2/…`, which redirects to GitHub's download servers (`*.githubusercontent.com`) | On the first `pfarm serve`, and again only if the stored copy is gone or no longer matches its checksum. Never with `pfarm serve --sing-box <path>` | Download the official sing-box release, checked against a SHA-256 built into `pfarm` and kept in the state directory | Your real IP and the platform of the archive |
 
 As the desktop app does, `pfarm` identifies itself to these services as the HMA Windows

@@ -16,6 +16,7 @@ type Secrets struct {
 	LicenseKey     string `json:"licenseKey"`
 	DevicePassword string `json:"devicePassword"`
 	RefreshToken   string `json:"refreshToken"`
+	ProxyPassword  string `json:"proxyPassword,omitempty"` // of every Port
 }
 
 func secretsPath(dir string) string { return filepath.Join(dir, "secrets.json") }
