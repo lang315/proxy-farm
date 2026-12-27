@@ -158,3 +158,15 @@ func TestCancelledWaitTakesNothing(t *testing.T) {
 		}
 	})
 }
+
+// A start that was called off takes no token, even with one to spare.
+func TestWaitCancelledTakesNoToken(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s := NewStarts(1, time.Time{}, func(time.Time) error { t.Error("a token was taken"); return nil })
+	for range 20 { // the choice between a free turn and ctx is random
+		if err := s.Wait(ctx); err == nil {
+			t.Fatal("no error")
+		}
+	}
+}

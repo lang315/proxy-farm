@@ -144,16 +144,17 @@ that includes it can read it. Keys, passwords, tokens and Device ids are redacte
 `pfarm`'s logs and error messages. sing-box configs hold these secrets too; they are passed to
 sing-box on standard input and never written to disk. sing-box's own log, which names the
 sites you visit, is not stored or shown, except for the line that explains a fatal error.
+`pfarm export` prints the proxy password to your terminal, as part of each proxy URL.
 
 **Network connections.**
 
 | Destination | When | Why | What it sees |
 |---|---|---|---|
 | `https://my-win.avast.com/v1/query/get-exact-application-licenses` | On `pfarm login` | Look up the subscription behind your license key | Your real IP, the license key and the fingerprint |
-| `https://api.se-platform.com/aladdin/v1/authorization/associate-license` | On `pfarm login`, and on `pfarm add` when `pfarm serve` has no valid access token, such as after a restart | Register this installation as its own HMA Device, or get a new token for it | Your real IP, the license key and the fingerprint |
+| `https://api.se-platform.com/aladdin/v1/authorization/associate-license` | On `pfarm login`, and on `pfarm add` or `pfarm start` when `pfarm serve` has no valid access token, such as after a restart | Register this installation as its own HMA Device, or get a new token for it | Your real IP, the license key and the fingerprint |
 | `https://api.se-platform.com/passage/v6/devices/…/credentials` | On `pfarm login` | Fetch the Device's VPN password and CA certificate | Your real IP and the Device id |
 | `https://api.se-platform.com/discovery/v12/geos` | On `pfarm locations` and `pfarm add`, when the stored list is more than 12 hours old or missing; no key or token is sent | Fetch HMA's public location list | Your real IP |
-| `https://api.se-platform.com/discovery/v9/discover` | On `pfarm add`, for the chosen Location only | Get the Location's current Servers | Your real IP, the Device's access token and the Location |
+| `https://api.se-platform.com/discovery/v9/discover` | On `pfarm add`, for the chosen Location only, and on `pfarm start` for a Port whose Server another Port has taken | Get the Location's current Servers | Your real IP, the Device's access token and the Location |
 | HMA's VPN Servers | When a Port starts and while it is online | Build the tunnel | Your real IP, the Device id and its password |
 | `https://api.ipify.org`, then `https://ifconfig.co/json`, then `https://ipinfo.io/json` | After each Port start, in this order until one answers | Learn the Port's Exit IP | The Exit IP, not yours: the request goes through the tunnel |
 | `https://www.gstatic.com/generate_204` (Google) | After a Port start, only when none of the Exit IP services answered | Check that the tunnel works | The Exit IP, not yours |
@@ -163,8 +164,8 @@ sites you visit, is not stored or shown, except for the line that explains a fat
 As the desktop app does, `pfarm` identifies itself to these services as the HMA Windows
 app.
 
-**Signing out and deleting.** `pfarm logout` deletes `secrets.json` and the Device
-details, and keeps the fingerprint so that signing in again reuses the same Device. To
+**Signing out and deleting.** `pfarm logout` stops all Ports, deletes `secrets.json` and the
+Device details, and keeps the list of Ports and the fingerprint so that signing in again reuses the same Device. To
 remove everything, stop `pfarm serve` and delete the state directory; the next login then
 uses another Device slot. Neither releases the slot at HMA.
 

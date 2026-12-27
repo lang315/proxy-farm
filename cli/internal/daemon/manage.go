@@ -1,0 +1,279 @@
+package daemon
+
+// The commands on existing Ports.
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"net/url"
+	"slices"
+	"strconv"
+
+	"github.com/lang315/proxy-farm/cli/internal/store"
+)
+
+// Selection names one Port, or all of them.
+type Selection struct {
+	Number int  `json:"port"`
+	All    bool `json:"all"`
+}
+
+// Proxy is one line of `export`.
+type Proxy struct {
+	Number   int    `json:"port"`
+	Location string `json:"location"`
+	URL      string `json:"url"`
+}
+
+// indexes returns where the selected Ports are in all, ordered by Port number.
+func (s Selection) indexes(all []store.Port) ([]int, error) {
+	var found []int
+	for i, port := range all {
+		if s.All || port.Number == s.Number {
+			found = append(found, i)
+		}
+	}
+	if !s.All && len(found) == 0 {
+		return nil, fmt.Errorf("there is no Port %d; see: pfarm ls", s.Number)
+	}
+	slices.SortFunc(found, func(a, b int) int { return cmp.Compare(all[a].Number, all[b].Number) })
+	return found, nil
+}
+
+// start switches Ports on and waits until each is online or has failed. A Port
+// keeps its Server unless another switched-on Port has taken it.
+func (p *ports) start(ctx context.Context, in Selection) ([]Outcome, error) {
+	pools, err := p.discoverFor(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	runs, refused, err := p.switchOn(in, pools)
+	if err != nil {
+		return nil, err
+	}
+	out, err := p.await(ctx, runs, "failed")
+	out = append(out, refused...)
+	slices.SortFunc(out, func(a, b Outcome) int { return cmp.Compare(a.Number, b.Number) })
+	return out, err
+}
+
+type pool struct {
+	servers []string
+	err     error
+}
+
+// discoverFor asks HMA, once for each Location, for the Servers of the selected
+// Ports that need another one.
+func (p *ports) discoverFor(ctx context.Context, in Selection) (map[string]pool, error) {
+	pools := map[string]pool{}
+	a := p.account
+	a.mu.Lock()
+	err := p.ready()
+	var selected []int
+	if err == nil {
+		selected, err = in.indexes(a.state.Ports)
+	}
+	for _, i := range selected {
+		port := a.state.Ports[i]
+		if !p.live[port.Number].running() && held(a.state.Ports, port.Server, port.Number) {
+			pools[port.LocationKey] = pool{}
+		}
+	}
+	a.mu.Unlock()
+	if err != nil || len(pools) == 0 {
+		return pools, err
+	}
+	token, tenant, err := a.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for key := range pools {
+		servers, err := a.hma.Discover(ctx, tenant, token, key)
+		pools[key] = pool{servers, err}
+	}
+	return pools, nil
+}
+
+// switchOn starts the selected Ports that are not running, as far as the limit
+// and the Servers allow. The others are returned as refused.
+func (p *ports) switchOn(in Selection, pools map[string]pool) (runs []started, refused []Outcome, _ error) {
+	a := p.account
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := p.ready(); err != nil {
+		return nil, nil, err
+	}
+	next := a.state
+	next.Ports = slices.Clone(next.Ports)
+	selected, err := in.indexes(next.Ports)
+	if err != nil {
+		return nil, nil, err
+	}
+	on := switchedOn(next.Ports)
+	var launch []store.Port
+	for _, i := range selected {
+		port := next.Ports[i]
+		if l := p.live[port.Number]; l.running() {
+			runs = append(runs, started{port, l})
+			continue
+		}
+		refuse := func(why string) {
+			refused = append(refused, Outcome{Port: p.row(port), Problem: fmt.Sprintf("Port %d was not started: %s", port.Number, why)})
+		}
+		if !port.On && on >= p.limit {
+			refuse(p.full())
+			continue
+		}
+		if held(next.Ports, port.Server, port.Number) {
+			found := pools[port.LocationKey]
+			server, ok := freeServer(next.Ports, found.servers)
+			if !ok {
+				why := fmt.Sprintf("another Port has its Server, and %s has no free Server at the moment", port.Location)
+				if found.err != nil {
+					why = fmt.Sprintf("another Port has its Server: %v", found.err)
+				}
+				refuse(why)
+				continue
+			}
+			port.Server = server
+		}
+		if !port.On {
+			on++
+		}
+		port.On = true
+		next.Ports[i] = port
+		launch = append(launch, port)
+	}
+	if len(launch) > 0 {
+		if err := a.save(next); err != nil {
+			return nil, nil, err
+		}
+	}
+	for _, port := range launch {
+		runs = append(runs, started{port, p.launch(port)})
+	}
+	return runs, refused, nil
+}
+
+// stop switches Ports off and returns their numbers once their processes are
+// gone.
+func (p *ports) stop(ctx context.Context, in Selection) ([]int, error) {
+	return p.halt(ctx, in, false)
+}
+
+// remove is stop, and forgets the Ports.
+func (p *ports) remove(ctx context.Context, in Selection) ([]int, error) {
+	return p.halt(ctx, in, true)
+}
+
+func (p *ports) halt(ctx context.Context, in Selection, forget bool) ([]int, error) {
+	numbers, ended, err := p.switchOff(in, forget)
+	if err != nil {
+		return nil, err
+	}
+	return numbers, wait(ctx, ended)
+}
+
+func (p *ports) switchOff(in Selection, forget bool) (numbers []int, ended []<-chan struct{}, _ error) {
+	a := p.account
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	next := a.state
+	next.Ports = slices.Clone(next.Ports)
+	selected, err := in.indexes(next.Ports)
+	if err != nil {
+		return nil, nil, err
+	}
+	numbers = []int{}
+	for _, i := range selected {
+		numbers = append(numbers, next.Ports[i].Number)
+		next.Ports[i].On = false
+	}
+	if forget {
+		next.Ports = slices.DeleteFunc(next.Ports, func(o store.Port) bool { return slices.Contains(numbers, o.Number) })
+	}
+	// Saved before the processes are stopped: after a crash in between, serve
+	// does not bring back what the user switched off.
+	if err := a.save(next); err != nil {
+		return nil, nil, err
+	}
+	return numbers, p.cancelRuns(numbers), nil
+}
+
+// cancelRuns ends the runs of these Ports and returns what closes when their
+// processes are gone. It needs account.mu.
+func (p *ports) cancelRuns(numbers []int) (ended []<-chan struct{}) {
+	for _, number := range numbers {
+		if l := p.live[number]; l != nil {
+			l.cancel()
+			ended = append(ended, l.done)
+		}
+	}
+	return ended
+}
+
+func wait(ctx context.Context, ended []<-chan struct{}) error {
+	for _, done := range ended {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return fmt.Errorf("stopped waiting for sing-box to end: %w", ctx.Err())
+		}
+	}
+	return nil
+}
+
+// export lists the switched-on Ports, including those that are not online: their
+// URLs stay the same. The URLs hold the proxy password; never log them.
+func (p *ports) export(context.Context, struct{}) ([]Proxy, error) {
+	a := p.account
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	proxies := []Proxy{}
+	for _, port := range a.state.Ports {
+		if !port.On {
+			continue
+		}
+		u := url.URL{Scheme: "socks5", User: url.UserPassword(proxyUser, a.secrets.ProxyPassword), Host: net.JoinHostPort(listenAddress, strconv.Itoa(port.Number))}
+		proxies = append(proxies, Proxy{port.Number, port.Location, u.String()})
+	}
+	slices.SortFunc(proxies, func(a, b Proxy) int { return cmp.Compare(a.Number, b.Number) })
+	return proxies, nil
+}
+
+// logout deletes the secrets, switches every Port off and keeps the Port list.
+// It also keeps the fingerprint, so that a later login reuses the same Device.
+func (p *ports) logout(ctx context.Context, _ struct{}) (struct{}, error) {
+	ended, err := p.signOut()
+	if err != nil {
+		return struct{}{}, err
+	}
+	log.Print("signed out")
+	return struct{}{}, wait(ctx, ended)
+}
+
+func (p *ports) signOut() ([]<-chan struct{}, error) {
+	a := p.account
+	a.turn.Lock()
+	defer a.turn.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := store.DeleteSecrets(a.dir); err != nil {
+		return nil, err
+	}
+	a.secrets, a.accessToken = store.Secrets{}, ""
+	next := a.state
+	next.Device = nil
+	next.Ports = slices.Clone(next.Ports)
+	var numbers []int
+	for i := range next.Ports {
+		numbers = append(numbers, next.Ports[i].Number)
+		next.Ports[i].On = false
+	}
+	// The Ports stop even if this fails: their credentials are already gone.
+	ended := p.cancelRuns(numbers)
+	return ended, a.save(next)
+}

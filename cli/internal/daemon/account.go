@@ -160,22 +160,3 @@ func (a *account) session(ctx context.Context) (token, tenant string, err error)
 	a.secrets, a.accessToken = secrets, s.AccessToken
 	return s.AccessToken, state.Device.Tenant, nil
 }
-
-// logout keeps the fingerprint, so that a later login reuses the same Device.
-func (a *account) logout(context.Context, struct{}) (struct{}, error) {
-	a.turn.Lock()
-	defer a.turn.Unlock()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := store.DeleteSecrets(a.dir); err != nil {
-		return struct{}{}, err
-	}
-	a.secrets, a.accessToken = store.Secrets{}, ""
-	next := a.state
-	next.Device = nil
-	if err := a.save(next); err != nil {
-		return struct{}{}, err
-	}
-	log.Print("signed out")
-	return struct{}{}, nil
-}

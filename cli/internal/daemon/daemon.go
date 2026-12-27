@@ -23,8 +23,12 @@ type Options struct {
 	Speed          int      // divides the waits between connections and for them
 }
 
+// DefaultMaxPorts is how many Ports may be switched on unless serve is told
+// otherwise.
+const DefaultMaxPorts = 12
+
 // Run serves commands on the state directory until ctx ends.
-func Run(ctx context.Context, dir string, sb singbox.Source, o Options) error {
+func Run(ctx context.Context, dir string, sb singbox.Source, maxPorts int, o Options) error {
 	log.SetOutput(redact.Writer(os.Stderr))
 	if err := store.Prepare(dir); err != nil {
 		return err
@@ -59,14 +63,18 @@ func Run(ctx context.Context, dir string, sb singbox.Source, o Options) error {
 		return err
 	}
 	l := &locations{account: a}
-	p := newPorts(ctx, a, l, bin, o)
+	p := newPorts(ctx, a, l, bin, maxPorts, o)
 	defer p.close() // before the lock is released
 	mux := http.NewServeMux()
 	rpc.Handle(mux, "login", a.login)
-	rpc.Handle(mux, "logout", a.logout)
+	rpc.Handle(mux, "logout", p.logout)
 	rpc.Handle(mux, "locations", l.list)
 	rpc.Handle(mux, "add", p.add)
 	rpc.Handle(mux, "ls", p.list)
+	rpc.Handle(mux, "start", p.start)
+	rpc.Handle(mux, "stop", p.stop)
+	rpc.Handle(mux, "rm", p.remove)
+	rpc.Handle(mux, "export", p.export)
 	log.Printf("listening on %s", store.SocketPath(dir))
 	defer log.Print("stopped")
 	return rpc.Serve(ctx, listener, mux)

@@ -3,7 +3,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +11,8 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"slices"
+	"strconv"
 	"syscall"
 	"text/tabwriter"
 
@@ -25,21 +26,35 @@ const usage = `Usage: pfarm <command>
 
 Commands:
   serve         run the main process that holds the Ports, in the foreground
-  add <location>
-                add one Port in the Location with this name and wait until it is
-                online or has failed; for the names see: pfarm locations
+  add <location> [-n N]
+                add one Port, or N, in the Location with this name and wait until
+                each is online or has failed; every Port gets its own Server;
+                exit code 1 if fewer than N are online; for the names see:
+                pfarm locations
   ls [--json]   show every Port
+  start <port number>|all
+                switch Ports on again and wait; a Port keeps its number, and its
+                Server unless another Port has taken it; exit code 1 if one of
+                them is not online afterwards
+  stop <port number>|all
+                switch Ports off; they stay in the list
+  rm <port number>|all
+                switch Ports off and remove them
+  export [--json]
+                print socks5://user:password@host:port for every switched-on
+                Port, stopped ones left out
   locations [--json] [filter]
                 list the Locations; filter by country code, or by the start of a
                 word of the country or city
   login         sign in with an HMA license key, asked for or read from standard input
-  logout        delete the license key and credentials
+  logout        stop all Ports and delete the license key and credentials
   help          show this text
 
 Flags of serve:
   --sing-box <path>   use this sing-box 1.14.2 (with gVisor, WireGuard and
                       OpenVPN) instead of downloading the official release
                       into the state directory on first use
+  --max-ports <n>     how many Ports may be switched on; 12 if not given
 
 Environment:
   PFARM_STATE_DIR   state directory to use instead of the per-user default
@@ -76,31 +91,53 @@ func run(args []string) error {
 	command := args[0]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	var asJSON bool
-	var singboxPath, location string
+	var singboxPath, argument string
+	var count, maxPorts int
+	var selection daemon.Selection
 	switch command {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
 	case "serve":
 		flags.StringVar(&singboxPath, "sing-box", "", "")
-	case "login", "logout", "add":
-	case "ls", "locations":
+		flags.IntVar(&maxPorts, "max-ports", daemon.DefaultMaxPorts, "")
+	case "add":
+		flags.IntVar(&count, "n", 1, "")
+	case "login", "logout", "start", "stop", "rm":
+	case "ls", "locations", "export":
 		flags.BoolVar(&asJSON, "json", false, "print JSON")
 	default:
 		return errUsage
 	}
 	flags.Usage = func() {}
+	takesArgument := slices.Contains([]string{"locations", "add", "start", "stop", "rm"}, command)
 	err := flags.Parse(args[1:])
-	if err == nil && (command == "locations" || command == "add") && flags.NArg() > 0 {
-		// Flag parsing stops at the Location; flags may follow it too.
-		location = flags.Arg(0)
+	if err == nil && takesArgument && flags.NArg() > 0 {
+		// Flag parsing stops at the argument; flags may follow it too.
+		argument = flags.Arg(0)
 		err = flags.Parse(flags.Args()[1:])
 	}
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Print(usage)
 		return nil
-	} else if err != nil || flags.NArg() > 0 || command == "add" && location == "" {
+	} else if err != nil || flags.NArg() > 0 {
 		return errUsage
+	}
+	switch command {
+	case "serve":
+		if maxPorts < 1 {
+			return errUsage
+		}
+	case "add":
+		if argument == "" || count < 1 {
+			return errUsage
+		}
+	case "start", "stop", "rm":
+		if argument == "all" {
+			selection.All = true
+		} else if selection.Number, err = strconv.Atoi(argument); err != nil || selection.Number < 1 {
+			return errUsage
+		}
 	}
 	dir, err := store.Dir()
 	if err != nil {
@@ -108,24 +145,32 @@ func run(args []string) error {
 	}
 	switch command {
 	case "serve":
-		return serve(dir, singbox.Source{Path: singboxPath, Release: release()})
+		return serve(dir, singbox.Source{Path: singboxPath, Release: release()}, maxPorts)
 	case "login":
 		return login(dir)
 	case "logout":
 		return logout(dir)
 	case "locations":
-		return locations(dir, location, asJSON)
+		return locations(dir, argument, asJSON)
 	case "add":
-		return add(dir, location)
+		return add(dir, argument, count)
+	case "start":
+		return start(dir, selection)
+	case "stop":
+		return halt(dir, "stop", "stopped", selection)
+	case "rm":
+		return halt(dir, "rm", "removed", selection)
+	case "export":
+		return export(dir, asJSON)
 	}
 	return ls(dir, asJSON)
 }
 
-func serve(dir string, sb singbox.Source) error {
+func serve(dir string, sb singbox.Source, maxPorts int) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	context.AfterFunc(ctx, stop) // a second signal kills at once
-	return daemon.Run(ctx, dir, sb, options())
+	return daemon.Run(ctx, dir, sb, maxPorts, options())
 }
 
 // call sends a command to serve.
@@ -135,15 +180,6 @@ func call(dir, name string, in, out any) error {
 		return fmt.Errorf("%w (state directory %s); start it with: pfarm serve", err, dir)
 	}
 	return err
-}
-
-func add(dir, location string) error {
-	var port daemon.Port
-	if err := call(dir, "add", daemon.AddRequest{Location: location}, &port); err != nil {
-		return err
-	}
-	fmt.Printf("Port %d is online in %s, Exit IP %s\n", port.Number, port.Location, cmp.Or(port.ExitIP, "unknown"))
-	return nil
 }
 
 func ls(dir string, asJSON bool) error {

@@ -124,6 +124,7 @@ type farm struct {
 	serve *server
 	first int // its first Port number
 	env   []string
+	args  []string // more flags of serve
 }
 
 // Tests run side by side, so each gets its own Port numbers, below the range
@@ -148,6 +149,7 @@ func newFarm(t *testing.T, env ...string) *farm {
 func (f *farm) start(t *testing.T) {
 	t.Helper()
 	cmd := command(f.dir, "serve", "--sing-box", filepath.Join(f.fakePorts.dir, "sing-box"))
+	cmd.Args = append(cmd.Args, f.args...)
 	_, port, _ := net.SplitHostPort(f.exitIP.Listener.Addr().String())
 	cmd.Env = append(cmd.Env, "PFARM_TEST_HMA_URL="+f.hma.server.URL, "PFARM_TEST_EXIT_IP_URL=http://exit-ip.test:"+port)
 	cmd.Env = append(cmd.Env, f.env...)

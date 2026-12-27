@@ -88,6 +88,11 @@ func (s *Starts) Wait(ctx context.Context) error {
 		return ctx.Err()
 	}
 	for {
+		// Before a token is taken: the turn may have been won over a start that
+		// was already called off.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		now := time.Now()
 		wait := s.next.Sub(now)
 		if wait <= 0 {

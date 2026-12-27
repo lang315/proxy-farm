@@ -34,6 +34,7 @@ func logout(dir string) error {
 		return err
 	}
 	fmt.Println("Signed out: the license key and credentials were deleted.")
+	fmt.Println("All Ports are stopped; the list of Ports is kept.")
 	fmt.Println("The Device slot at HMA is not released; pfarm keeps its fingerprint, so the next login reuses it.")
 	return nil
 }
