@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"log"
 	"strings"
@@ -110,7 +112,8 @@ func (a *account) register(ctx context.Context, key string) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	secrets := store.Secrets{LicenseKey: key, DevicePassword: r.Password, RefreshToken: r.RefreshToken, ProxyPassword: a.secrets.ProxyPassword}
+	secrets := store.Secrets{LicenseKey: key, DevicePassword: r.Password, RefreshToken: r.RefreshToken, ProxyPassword: cmp.Or(a.secrets.ProxyPassword, rand.Text())}
+	redact.Add(secrets.ProxyPassword)
 	next := a.state
 	next.Device = &store.Device{Tenant: r.Tenant, ContainerID: r.ContainerID, UDID: r.DeviceUDID, CA: r.CA, CredentialsAt: time.Now().UnixMilli()}
 	if err := store.SaveSecrets(a.dir, secrets); err != nil {

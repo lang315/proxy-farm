@@ -97,6 +97,8 @@ func TestCheckRejects(t *testing.T) {
 		"listen everywhere IPv6": func(c object) { first(c, "inbounds")["listen"] = "::" },
 		"open proxy":             func(c object) { in := first(c, "inbounds"); in["listen"] = "0.0.0.0"; delete(in, "users") },
 		"open proxy, no users":   func(c object) { in := first(c, "inbounds"); in["listen"] = "0.0.0.0"; in["users"] = []any{} },
+		"local, no users":        func(c object) { delete(first(c, "inbounds"), "users") },
+		"local, no password":     func(c object) { first(first(c, "inbounds"), "users")["password"] = "" },
 		"system proxy":           func(c object) { first(c, "inbounds")["set_system_proxy"] = true },
 		"control API open":       func(c object) { control(c)["external_controller"] = "0.0.0.0:40001" },
 		"control API lookalike":  func(c object) { control(c)["external_controller"] = "127.0.0.1.example.com:40001" },

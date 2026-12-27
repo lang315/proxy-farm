@@ -203,15 +203,6 @@ func (p *ports) create(location hma.Location, servers []string, count int) (runs
 	if err := p.ready(); err != nil {
 		return nil, "", err
 	}
-	if a.secrets.ProxyPassword == "" {
-		secrets := a.secrets
-		secrets.ProxyPassword = rand.Text()
-		redact.Add(secrets.ProxyPassword)
-		if err := store.SaveSecrets(a.dir, secrets); err != nil {
-			return nil, "", err
-		}
-		a.secrets = secrets
-	}
 	next := a.state
 	next.Ports = slices.Clone(next.Ports)
 	on, number := switchedOn(next.Ports), p.first

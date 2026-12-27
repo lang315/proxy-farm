@@ -299,6 +299,16 @@ func TestLogoutStopsPorts(t *testing.T) {
 		t.Fatalf("login = %+v", r)
 	}
 	ok(t, f, "start", "all")
+	// logout deleted the proxy password; the Ports must not come back open.
+	for _, proxy := range f.export(t) {
+		u, err := url.Parse(proxy.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if password, _ := u.User.Password(); len(password) < 20 {
+			t.Errorf("Port %d has the password %q", proxy.Port, password)
+		}
+	}
 }
 
 func TestExportEscapesPassword(t *testing.T) {

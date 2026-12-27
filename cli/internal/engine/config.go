@@ -242,20 +242,17 @@ func checkInbound(cfg object) error {
 	if text(in, "type") != "mixed" || text(in, "tag") != inboundTag {
 		return errors.New("the inbound must be the mixed proxy")
 	}
-	switch text(in, "listen") {
-	case "127.0.0.1":
-	case "0.0.0.0":
-		users := children(in, "users")
-		if len(users) == 0 {
-			return errors.New("a proxy open to other machines needs a password")
-		}
-		for _, u := range users {
-			if text(u, "username") == "" || text(u, "password") == "" {
-				return errors.New("a proxy open to other machines needs a password")
-			}
-		}
-	default:
+	if listen := text(in, "listen"); listen != "127.0.0.1" && listen != "0.0.0.0" {
 		return errors.New("the inbound must listen on 127.0.0.1 or 0.0.0.0")
+	}
+	users := children(in, "users")
+	if len(users) == 0 {
+		return errors.New("the proxy needs a password")
+	}
+	for _, u := range users {
+		if text(u, "username") == "" || text(u, "password") == "" {
+			return errors.New("the proxy needs a password")
+		}
 	}
 	return only("the inbound", in, "type", "tag", "listen", "listen_port", "users")
 }
