@@ -120,6 +120,10 @@ func TestDownloadOnce(t *testing.T) {
 	}
 
 	// A stored binary that no longer matches its pin is never run.
+	// Removed first: Linux may call a file that ran a moment ago busy.
+	if err := os.Remove(stored(dir)); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(stored(dir), []byte("#!/bin/sh\ntouch \"$0.ran\"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
