@@ -50,14 +50,18 @@ func (s Selection) indexes(all []store.Port) ([]int, error) {
 }
 
 // start switches Ports on and waits until each is online or has failed once. A
-// Port keeps its Server unless another switched-on Port has taken it. One that
-// waits for its back-off is tried now.
+// Port keeps its Server unless another switched-on Port has taken it or it is
+// not usable. One that waits for its back-off is tried now.
 func (p *ports) start(ctx context.Context, in Selection) ([]Outcome, error) {
-	pools, err := p.discoverFor(ctx, in)
+	keys, err := p.needServers(in)
 	if err != nil {
 		return nil, err
 	}
-	runs, refused, err := p.switchOn(in, pools)
+	undiscovered := p.discover(ctx, keys)
+	if err := ctx.Err(); err != nil {
+		return nil, err // the client is gone: switch nothing on
+	}
+	runs, refused, err := p.switchOn(in, undiscovered)
 	if err != nil {
 		return nil, err
 	}
@@ -67,46 +71,30 @@ func (p *ports) start(ctx context.Context, in Selection) ([]Outcome, error) {
 	return out, err
 }
 
-type pool struct {
-	servers []string
-	err     error
-}
-
-// discoverFor asks HMA, once for each Location, for the Servers of the selected
-// Ports that need another one.
-func (p *ports) discoverFor(ctx context.Context, in Selection) (map[string]pool, error) {
-	pools := map[string]pool{}
+// needServers returns the location_key of each selected Port that is about to
+// start and needs another Server.
+func (p *ports) needServers(in Selection) (keys []string, _ error) {
 	a := p.account
 	a.mu.Lock()
-	err := p.ready()
-	var selected []int
-	if err == nil {
-		selected, err = in.indexes(a.state.Ports)
-	}
-	for _, i := range selected {
-		port := a.state.Ports[i]
-		if !p.live[port.Number].running() && held(a.state.Ports, port.Server, port.Number) {
-			pools[port.LocationKey] = pool{}
-		}
-	}
-	a.mu.Unlock()
-	if err != nil || len(pools) == 0 {
-		return pools, err
-	}
-	token, tenant, err := a.session(ctx)
-	if err != nil {
+	defer a.mu.Unlock()
+	if err := p.ready(); err != nil {
 		return nil, err
 	}
-	for key := range pools {
-		servers, err := a.hma.Discover(ctx, tenant, token, key)
-		pools[key] = pool{servers, err}
+	selected, err := in.indexes(a.state.Ports)
+	for _, i := range selected {
+		port := a.state.Ports[i]
+		if !p.live[port.Number].running() && !slices.Contains(keys, port.LocationKey) &&
+			(held(a.state.Ports, port.Server, port.Number) || !p.usable(a.state, port)) {
+			keys = append(keys, port.LocationKey)
+		}
 	}
-	return pools, nil
+	return keys, err
 }
 
 // switchOn starts the selected Ports that are not online, as far as the limit and
-// the Servers allow. The others are returned as refused.
-func (p *ports) switchOn(in Selection, pools map[string]pool) (runs []started, refused []Outcome, _ error) {
+// the Servers allow. The others are returned as refused; undiscovered says for
+// which Locations HMA could not be asked, and why.
+func (p *ports) switchOn(in Selection, undiscovered map[string]error) (runs []started, refused []Outcome, _ error) {
 	a := p.account
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -141,19 +129,19 @@ func (p *ports) switchOn(in Selection, pools map[string]pool) (runs []started, r
 			refuse(p.full())
 			continue
 		}
-		if held(next.Ports, port.Server, port.Number) {
-			found := pools[port.LocationKey]
-			server, ok := freeServer(next.Ports, found.servers)
-			if !ok {
-				why := fmt.Sprintf("another Port has its Server, and %s has no free Server at the moment", port.Location)
-				if found.err != nil {
-					why = fmt.Sprintf("another Port has its Server: %v", found.err)
-				}
-				refuse(why)
-				continue
+		server, err := p.choose(next, port)
+		if err != nil {
+			why := err.Error()
+			if held(next.Ports, port.Server, port.Number) {
+				why = "another Port has its Server, and " + why
 			}
-			port.Server = server
+			if err := undiscovered[port.LocationKey]; err != nil {
+				why += fmt.Sprintf(" (cannot look for new ones: %v)", err)
+			}
+			refuse(why)
+			continue
 		}
+		setServer(&port, server)
 		if takesPlace {
 			on++
 		}

@@ -82,10 +82,29 @@ curl -x http://pfarm:PASSWORD@127.0.0.1:31001 https://api.ipify.org
 ```
 
 A Port that fails or loses its connection lets no traffic through and reconnects by
-itself to the same Server: after about 30 seconds, then 1, 2, 4 minutes and so on, up to
-30 minutes. `pfarm ls` shows it as `retrying`, with the reason and the next attempt. To
-try at once, run `pfarm start <port number>`. `rate-limited` means that the Port waits
-because too many connection attempts in a short time could get your HMA account suspended.
+itself: after about 30 seconds, then 1, 2, 4 minutes and so on, up to 30 minutes.
+`pfarm ls` shows it as `retrying`, with the reason and the next attempt. To try at once,
+run `pfarm start <port number>`. `rate-limited` means that the Port waits because too many
+connection attempts in a short time could get your HMA account suspended.
+
+It first tries the same Server, so that the exit IP stays the same. It moves to another
+Server of the same Location, never to another Location, when its own
+
+- does not answer: two attempts in a row, or one if the Port was never online on it. That
+  Server is left out for 2 hours.
+- refuses the credentials. That Server is left out for 7 days, or until the next
+  `pfarm login`.
+- gives it the exit IP that another Port already has.
+
+When several Ports lose their connection within 15 seconds, the network is the likely
+cause, so they all stay where they are until 2 minutes have passed without another
+failure. A single Port has nothing to compare with, so a long network outage can move it;
+so can an outage of several hours with many Ports.
+
+If no other Server is free, a Port whose Server does not answer keeps trying it. If every
+free Server refuses the credentials, `ls` shows the Port as `failed`: it makes no attempts,
+but looks for a usable Server at least every 30 minutes. While a Port is on, `pfarm` asks
+HMA every 10 minutes for new Servers in its Location.
 
 ```bash
 pfarm stop 31001    # switch off; the Port keeps its number
@@ -100,13 +119,14 @@ pfarm stop all      # start, stop and rm accept "all"
 
 Stopping `pfarm serve` stops every Port but switches none off. The next `serve`, also
 after a reboot or a crash, starts the Ports that were on again, with the same Port
-number and Server, and leaves the others stopped. They start a few seconds apart and
-count against the same limit on connection attempts as before the restart, so with many
-Ports, or after many restarts, some stay `queued` or `rate-limited` for a while.
+number and, unless a Port has to move, the same Server, and leaves the others stopped.
+They start a few seconds apart and count against the same limit on connection attempts as
+before the restart, so with many Ports, or after many restarts, some stay `queued` or
+`rate-limited` for a while.
 
 A Port that cannot start says why in `pfarm ls`. If another program has its number, it
-keeps retrying and comes back once the number is free. It is `failed`, and waits for
-`pfarm start`, if you are signed out or if `--max-ports` is now lower than the number of
+keeps retrying and comes back once the number is free. It is `failed` and waits for
+`pfarm start` if you are signed out or if `--max-ports` is now lower than the number of
 Ports that are on (the lowest numbers start).
 
 If `serve` was killed, its sing-box processes may still run; the next `serve` stops
@@ -183,7 +203,7 @@ API stay local whatever you choose.
 | Linux | `~/.local/state/pfarm/`, or `$XDG_STATE_HOME/pfarm/` |
 | macOS | `~/Library/Application Support/pfarm/` |
 
-`PFARM_STATE_DIR` chooses another one. It holds your Ports and Device
+`PFARM_STATE_DIR` chooses another one. It holds your Ports, the Servers they can use and your Device
 (`state.json`), your secrets (`secrets.json`), the sing-box processes that are running
 (`processes.json`), the Location list and sing-box.
 

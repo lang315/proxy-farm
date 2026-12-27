@@ -91,6 +91,7 @@ func Run(ctx, hurry context.Context, dir string, sb singbox.Source, listen strin
 		log.Printf("warning: the proxies accept connections from other machines (--listen %s); SOCKS5 and HTTP send the proxy password unencrypted: use a firewall or an SSH tunnel", listen)
 	}
 	p.recover()
+	p.wg.Go(func() { p.rediscover(p.discover) })
 	log.Printf("listening on %s", store.SocketPath(dir))
 	defer log.Print("stopped")
 	return rpc.Serve(ctx, listener, mux)

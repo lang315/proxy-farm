@@ -27,11 +27,12 @@ type fakePorts struct {
 	mu      sync.Mutex
 	lookups []string // path and the Server it came through, "" for none
 	broken  map[string]string
+	exits   map[string]string // the Exit IP of a Server, if not its own address
 }
 
 func newFakePorts(t *testing.T) *fakePorts {
 	t.Helper()
-	f := &fakePorts{dir: t.TempDir(), broken: map[string]string{}}
+	f := &fakePorts{dir: t.TempDir(), broken: map[string]string{}, exits: map[string]string{}}
 	for _, d := range []string{"script", "conns"} {
 		if err := os.Mkdir(filepath.Join(f.dir, d), 0o700); err != nil {
 			t.Fatal(err)
@@ -48,6 +49,10 @@ func newFakePorts(t *testing.T) *fakePorts {
 		f.lookups = append(f.lookups, r.URL.Path+" "+string(server))
 		if answer, ok := f.broken[r.URL.Path]; ok {
 			fmt.Fprint(w, answer)
+			return
+		}
+		if ip, ok := f.exits[string(server)]; ok {
+			reply(w, object{"ip": ip})
 			return
 		}
 		// HMA's Exit IP is the Server's own address.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lang315/proxy-farm/cli/internal/hma"
+	"github.com/lang315/proxy-farm/cli/internal/pool"
 	"github.com/lang315/proxy-farm/cli/internal/redact"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
@@ -115,6 +116,7 @@ func (a *account) register(ctx context.Context, key string) error {
 	secrets := store.Secrets{LicenseKey: key, DevicePassword: r.Password, RefreshToken: r.RefreshToken, ProxyPassword: cmp.Or(a.secrets.ProxyPassword, rand.Text())}
 	redact.Add(secrets.ProxyPassword)
 	next := a.state
+	next.Pools = pool.Forgive(next.Pools)
 	next.Device = &store.Device{Tenant: r.Tenant, ContainerID: r.ContainerID, UDID: r.DeviceUDID, CA: r.CA, CredentialsAt: time.Now().UnixMilli()}
 	if err := store.SaveSecrets(a.dir, secrets); err != nil {
 		return err

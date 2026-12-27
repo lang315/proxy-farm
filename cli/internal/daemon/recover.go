@@ -36,7 +36,7 @@ func (p *ports) recover() {
 func (p *ports) holdBack(port store.Port, why string) {
 	over := make(chan struct{})
 	close(over)
-	p.live[port.Number] = &live{state: stateFailed, lastError: why, heldBack: true, ctx: context.Background(), cancel: func() {}, settled: over, done: over}
+	p.live[port.Number] = &live{state: stateFailed, lastError: why, heldBack: true, over: true, ctx: context.Background(), cancel: func() {}, settled: over, done: over}
 	log.Printf("Port %d was not started: %s", port.Number, why)
 }
 

@@ -160,12 +160,13 @@ func TestAddFailures(t *testing.T) {
 	for name, c := range map[string]struct {
 		behaviour string
 		want      string
+		moves     bool // the Server is at fault
 	}{
-		"refused":    {"refused", "refused the credentials"},
-		"timeout":    {"silent", "no connection within 90 s"},
-		"port taken": {"port-taken", "Port number is in use"},
-		"crash":      {"crash", "sing-box exited"},
-		"no traffic": {"dead", "no traffic passes"},
+		"refused":    {"refused", "refused the credentials; another Server is next", true},
+		"timeout":    {"silent", "no connection within 90 s", true},
+		"port taken": {"port-taken", "Port number is in use", false},
+		"crash":      {"crash", "sing-box exited", false},
+		"no traffic": {"dead", "no traffic passes", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -191,21 +192,26 @@ func TestAddFailures(t *testing.T) {
 				}
 			}
 
-			// It keeps its number and Server, for itself too, and comes back by itself.
+			// It keeps its number, and its Server until the next attempt, and comes
+			// back by itself: on another Server if that one was at fault.
 			if r := pfarm(t, f.dir, "add", "us-ny-new-york"); r.code != 0 {
 				t.Fatalf("second add = %+v", r)
 			}
 			wantRow(t, f.ls(t)[1], row{Port: f.first + 1, State: "online", Location: "us-ny-new-york", ExitIP: "203.0.113.2"})
 			rows = f.until(t, "back", func(rows []row) bool { return rows[0].State == "online" })
-			wantRow(t, rows[0], row{Port: f.first, State: "online", Location: "us-ny-new-york", ExitIP: "203.0.113.1"})
+			server, starts := "203.0.113.1", 3
+			if c.moves {
+				server, starts = "203.0.113.3", 2
+			}
+			wantRow(t, rows[0], row{Port: f.first, State: "online", Location: "us-ny-new-york", ExitIP: server})
 			var at []int64
 			for _, run := range f.runs(t) {
-				if run.Server == "203.0.113.1" {
+				if run.Port == f.first {
 					at = append(at, run.At)
 				}
 			}
 			// 30 s and 60 s, less 20%, at this speed. The command took a moment to end.
-			if len(at) != 3 || at[1]-failedAt < 900 || at[2]-at[1] < 2300 {
+			if len(at) != starts || at[1]-failedAt < 900 || !c.moves && at[2]-at[1] < 2300 {
 				t.Errorf("failed at %d, started again at %v", failedAt, at)
 			}
 		})
@@ -265,19 +271,19 @@ func TestReconnectAfterDrop(t *testing.T) {
 func TestCommandsDuringBackoff(t *testing.T) {
 	t.Parallel()
 	f := newFarm(t, "PFARM_TEST_SPEED=1")
-	f.script(t, "203.0.113.1", "refused", "refused", "ok")
-	wantFailure(t, pfarm(t, f.dir, "add", ny), "refused the credentials")
+	f.script(t, "203.0.113.1", "crash", "crash", "ok") // no fault of the Server
+	wantFailure(t, pfarm(t, f.dir, "add", ny), "sing-box exited")
 	number := strconv.Itoa(f.first)
-	wantFailure(t, pfarm(t, f.dir, "start", number), "refused the credentials") // tried now, not in 30 s
-	if table := ok(t, f, "ls"); !regexp.MustCompile(`retrying .* in (2|3)\ds .*refused the credentials`).MatchString(table) {
+	wantFailure(t, pfarm(t, f.dir, "start", number), "sing-box exited") // tried now, not in 30 s
+	if table := ok(t, f, "ls"); !regexp.MustCompile(`retrying .* in (2|3)\ds .*sing-box exited`).MatchString(table) {
 		t.Errorf("ls = %s", table)
 	}
 	if got := ok(t, f, "start", number); !strings.Contains(got, "is online") {
 		t.Errorf("start = %q", got)
 	}
 
-	f.script(t, "203.0.113.2", "refused")
-	wantFailure(t, pfarm(t, f.dir, "add", ny), "refused the credentials")
+	f.script(t, "203.0.113.2", "crash")
+	wantFailure(t, pfarm(t, f.dir, "add", ny), "sing-box exited")
 	before := time.Now()
 	ok(t, f, "stop", strconv.Itoa(f.first+1))
 	if took := time.Since(before); took > 5*time.Second {
@@ -288,10 +294,10 @@ func TestCommandsDuringBackoff(t *testing.T) {
 		t.Errorf("%d processes, want 1", n)
 	}
 	// Another one is left waiting: serve must end all the same, which newFarm checks.
-	wantFailure(t, pfarm(t, f.dir, "start", strconv.Itoa(f.first+1)), "refused the credentials")
+	wantFailure(t, pfarm(t, f.dir, "start", strconv.Itoa(f.first+1)), "sing-box exited")
 }
 
-// 300 times faster: an Exit IP lookup every 6 s.
+// 300 times faster: an Exit IP lookup every 6 s, and a discovery every 2 s.
 func TestExitIPCheckedAgain(t *testing.T) {
 	t.Parallel()
 	f := newFarm(t, "PFARM_TEST_SPEED=300")
@@ -315,6 +321,15 @@ func TestExitIPCheckedAgain(t *testing.T) {
 	f.until(t, "updated", func(rows []row) bool { return rows[0].ExitIP == "198.51.100.2" })
 	if n := len(f.runs(t)); n != starts {
 		t.Errorf("%d new starts", n-starts)
+	}
+	calls := f.hma.take()
+	if len(calls) < 3 { // the first is that of add
+		t.Errorf("%d calls: no periodic discovery", len(calls))
+	}
+	for _, c := range calls {
+		if c.path != geosPath && (c.path != discoverPath || c.query != "location_key=US-NY-NEW-YORK") {
+			t.Errorf("unexpected call %s?%s", c.path, c.query)
+		}
 	}
 }
 

@@ -116,16 +116,16 @@ func TestManagePorts(t *testing.T) {
 	}
 
 	// Its Server was taken while it was stopped: another free one, asked once.
-	ok(t, f, "stop", number(0))
-	ok(t, f, "rm", number(1))
-	ok(t, f, "add", ny) // reuses the number of the removed Port, on a free Server
+	ok(t, f, "stop", number(1))
+	ok(t, f, "rm", number(0))
+	ok(t, f, "add", ny) // reuses the number of the removed Port, on the free Server that worked last
 	rows := f.ls(t)
-	if rows[1].Port != f.first+1 || rows[1].ExitIP != "203.0.113.1" {
+	if rows[0].Port != f.first || rows[0].ExitIP != "203.0.113.2" {
 		t.Fatalf("rows = %+v", rows)
 	}
 	f.hma.take()
-	ok(t, f, "start", number(0))
-	wantRow(t, f.ls(t)[0], row{Port: f.first, State: "online", Location: ny, ExitIP: "203.0.113.2"})
+	ok(t, f, "start", number(1))
+	wantRow(t, f.ls(t)[1], row{Port: f.first + 1, State: "online", Location: ny, ExitIP: "203.0.113.1"})
 	if calls := f.hma.take(); len(calls) != 1 || calls[0].path != discoverPath {
 		t.Errorf("calls = %+v", calls)
 	}

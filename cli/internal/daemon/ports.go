@@ -16,6 +16,7 @@ import (
 	"github.com/lang315/proxy-farm/cli/internal/engine"
 	"github.com/lang315/proxy-farm/cli/internal/hma"
 	"github.com/lang315/proxy-farm/cli/internal/pace"
+	"github.com/lang315/proxy-farm/cli/internal/pool"
 	"github.com/lang315/proxy-farm/cli/internal/redact"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
@@ -39,7 +40,7 @@ const (
 	stateVerifying  = "verifying"
 	stateOnline     = "online"
 	stateRetrying   = "retrying"
-	stateFailed     = "failed" // and not tried again
+	stateFailed     = "failed" // there is nothing to connect to, or no way to
 	stateStopped    = "stopped"
 )
 
@@ -98,6 +99,7 @@ type ports struct {
 	speed     time.Duration // divides the waits
 	starts    *pace.Starts
 	processes *engine.Registry
+	health    *pool.Health // guarded by account.mu
 
 	// ctx ends when serve stops, not when the client of an `add` goes away.
 	ctx    context.Context
@@ -115,6 +117,7 @@ type ports struct {
 type live struct {
 	state, exitIP, lastError string
 	heldBack                 bool // see ports.recover
+	over                     bool // nothing goes on by itself
 	ctx                      context.Context
 	cancel                   context.CancelFunc
 	// settled is closed when the Port is online or has failed for the first time
@@ -124,6 +127,7 @@ type live struct {
 	done chan struct{}
 
 	failures int                // since it was online or the user started it
+	misses   int                // failed connects in a row to a Server that may be dead
 	next     time.Time          // of the next attempt, while retrying
 	wake     context.CancelFunc // ends the wait for it
 }
@@ -146,7 +150,7 @@ func (l *live) isSettled() bool {
 
 // online also ends the back-off. It needs account.mu.
 func (l *live) online(exitIP string) {
-	l.state, l.exitIP, l.lastError, l.failures = stateOnline, exitIP, "", 0
+	l.state, l.exitIP, l.lastError, l.failures, l.misses = stateOnline, exitIP, "", 0, 0
 	if exitIP == "" {
 		l.lastError = "the Exit IP is unknown: no lookup service answered"
 	}
@@ -161,17 +165,15 @@ func (l *live) renew() {
 		return
 	}
 	l.failures, l.settled = 0, make(chan struct{})
-	if l.state == stateRetrying {
+	if l.state == stateRetrying || l.state == stateFailed {
 		l.state, l.next = stateQueued, time.Time{}
 		l.wake()
 	}
 }
 
-// running says whether the run has a process or is on its way to one, if only
-// after a back-off.
-func (l *live) running() bool {
-	return l != nil && l.ctx.Err() == nil && l.state != stateFailed && l.state != stateStopped
-}
+// running says whether the run has a process or goes on to try for one, if only
+// after a back-off or once there is a Server.
+func (l *live) running() bool { return l != nil && !l.over && l.ctx.Err() == nil }
 
 func newPorts(ctx context.Context, a *account, l *locations, bin, listen string, limit int, o Options) *ports {
 	speed := cmp.Or(o.Speed, 1)
@@ -183,6 +185,7 @@ func newPorts(ctx context.Context, a *account, l *locations, bin, listen string,
 		timeout:  connectTimeout / time.Duration(speed),
 		speed:    time.Duration(speed),
 		live:     map[int]*live{},
+		health:   pool.NewHealth(),
 	}
 	if o.ExitIPServices != nil {
 		p.services = o.ExitIPServices
@@ -252,15 +255,10 @@ func (p *ports) add(ctx context.Context, in AddRequest) (AddResult, error) {
 	if err != nil {
 		return AddResult{}, err
 	}
-	token, tenant, err := p.account.session(ctx)
-	if err != nil {
+	if err := p.discover(ctx, []string{location.Key})[location.Key]; err != nil {
 		return AddResult{}, err
 	}
-	servers, err := p.account.hma.Discover(ctx, tenant, token, location.Key)
-	if err != nil {
-		return AddResult{}, err
-	}
-	runs, short, err := p.create(location, servers, in.Count)
+	runs, short, err := p.create(location, in.Count)
 	if err != nil {
 		return AddResult{}, err
 	}
@@ -270,7 +268,7 @@ func (p *ports) add(ctx context.Context, in AddRequest) (AddResult, error) {
 
 // create stores up to count new Ports on free Servers and starts them. With
 // fewer, short says why; with none, that is the error.
-func (p *ports) create(location hma.Location, servers []string, count int) (runs []started, short string, _ error) {
+func (p *ports) create(location hma.Location, count int) (runs []started, short string, _ error) {
 	a := p.account
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -285,13 +283,13 @@ func (p *ports) create(location hma.Location, servers []string, count int) (runs
 			short = p.full()
 			break
 		}
-		server, found := freeServer(next.Ports, servers)
+		server, found := p.free(next, location.Key, 0)
 		if !found {
 			other := "other "
 			if len(runs) == 0 {
 				other = ""
 			}
-			short = fmt.Sprintf("%s has no %sfree Server at the moment (HMA lists %d)", location.Name, other, len(servers))
+			short = fmt.Sprintf("%s has no %sfree Server at the moment (%d known, including those that did not answer or refused the credentials lately)", location.Name, other, len(next.Pools[location.Key]))
 			break
 		}
 		for slices.ContainsFunc(next.Ports, func(o store.Port) bool { return o.Number == number }) || !engine.PortFree(number) {
@@ -343,21 +341,6 @@ func switchedOn(all []store.Port) (n int) {
 	return n
 }
 
-// held says whether a switched-on Port other than number has the Server.
-func held(all []store.Port, server string, number int) bool {
-	return slices.ContainsFunc(all, func(o store.Port) bool { return o.On && o.Number != number && o.Server == server })
-}
-
-// freeServer returns the first Server that no switched-on Port has.
-func freeServer(all []store.Port, servers []string) (string, bool) {
-	for _, server := range servers {
-		if !held(all, server, 0) {
-			return server, true
-		}
-	}
-	return "", false
-}
-
 type started struct {
 	port    store.Port
 	live    *live
@@ -378,7 +361,7 @@ func (p *ports) launch(port store.Port) started {
 		if before != nil {
 			<-before.done
 		}
-		p.keep(ctx, port.Number, l, func() error { return p.hold(ctx, port, l) })
+		p.keep(ctx, port.Number, l, func() error { return p.hold(ctx, port.Number, l) })
 	})
 	return started{port, l, l.settled}
 }
@@ -423,7 +406,7 @@ func (p *ports) set(change func()) {
 func (p *ports) keep(ctx context.Context, number int, l *live, hold func() error) {
 	for {
 		err := hold()
-		wait, delay := p.failed(ctx, l, err)
+		wait, delay := p.failed(ctx, number, l, err)
 		if wait == nil {
 			return
 		}
@@ -433,32 +416,44 @@ func (p *ports) keep(ctx context.Context, number int, l *live, hold func() error
 	}
 }
 
-// failed records why a Port is not online. The context it returns ends with the
-// back-off or a renew; it is nil when the run is over.
-func (p *ports) failed(ctx context.Context, l *live, err error) (wait context.Context, delay time.Duration) {
+// failed records why a Port is not online and what that says about its Server.
+// The context it returns ends with the back-off or a renew; it is nil when the
+// run is over.
+func (p *ports) failed(ctx context.Context, number int, l *live, err error) (wait context.Context, delay time.Duration) {
 	p.account.mu.Lock()
 	defer p.account.mu.Unlock()
 	defer l.settle()
 	l.exitIP = ""
 	if ctx.Err() != nil {
-		l.state, l.lastError = stateStopped, ""
+		l.state, l.lastError, l.over = stateStopped, "", true
 		return nil, 0
 	}
-	l.lastError = redact.String(err.Error())
 	if errors.Is(err, errNotSignedIn) {
-		l.state = stateFailed
+		l.state, l.lastError, l.over = stateFailed, err.Error(), true
 		return nil, 0
+	}
+	p.judge(number, l, err)
+	why, stuck := p.outlook(number, err.Error())
+	l.state, l.lastError = stateRetrying, redact.String(why)
+	if stuck {
+		// It looks again after each back-off, without an attempt while there is
+		// nothing to connect to.
+		l.state = stateFailed
 	}
 	delay = pace.Backoff(l.failures, rand.Float64()) / p.speed
 	l.failures++
-	l.state, l.next = stateRetrying, time.Now().Add(delay)
+	l.next = time.Now().Add(delay)
 	wait, l.wake = context.WithDeadline(ctx, l.next)
 	return wait, delay
 }
 
 // hold connects the Port and returns why it is no longer connected. Its process
 // is gone by then.
-func (p *ports) hold(ctx context.Context, port store.Port, l *live) error {
+func (p *ports) hold(ctx context.Context, number int, l *live) error {
+	port, err := p.place(ctx, number)
+	if err != nil {
+		return err
+	}
 	release, err := p.starts.Slot(ctx)
 	if err != nil {
 		return err
@@ -485,21 +480,26 @@ func (p *ports) hold(ctx context.Context, port store.Port, l *live) error {
 	defer cancel()
 	err = watch(alive, p.speed, func() error {
 		return engine.Healthy(alive, config.ControlPort, config.ControlSecret)
-	}, func() {
+	}, func() (err error) {
 		// A failed lookup says nothing about the tunnel; the probe does.
-		if exitIP, err := engine.ExitIP(alive, config.Port, config.ProxyUser, config.ProxyPassword, p.services); err == nil {
-			p.set(func() { l.exitIP, l.lastError = exitIP, "" })
+		if exitIP, failed := engine.ExitIP(alive, config.Port, config.ProxyUser, config.ProxyPassword, p.services); failed == nil {
+			p.set(func() {
+				if err = p.sameExitIP(number, exitIP); err == nil {
+					l.exitIP, l.lastError = exitIP, ""
+				}
+			})
 		}
+		return err
 	})
 	return cmp.Or(ctx.Err(), ended(process, port), err)
 }
 
 // watch probes a tunnel every 30 s and looks its Exit IP up again every 30
-// minutes, until a probe fails or ctx ends. One failed probe is a drop, as in
-// the desktop app: sing-box is then reconnecting by itself, 1, 2, 4 s and so on
-// apart, and no attempt token pays for that. After a long sleep there is one late
-// probe, not one for each that was missed.
-func watch(ctx context.Context, speed time.Duration, probe func() error, lookUp func()) error {
+// minutes, until one of them returns an error or ctx ends. One failed probe is a
+// drop, as in the desktop app: sing-box is then reconnecting by itself, 1, 2, 4 s
+// and so on apart, and no attempt token pays for that. After a long sleep there is
+// one late probe, not one for each that was missed.
+func watch(ctx context.Context, speed time.Duration, probe, lookUp func() error) error {
 	tick := time.NewTicker(probeEvery / speed)
 	defer tick.Stop()
 	for n := 1; ; n++ {
@@ -512,7 +512,9 @@ func watch(ctx context.Context, speed time.Duration, probe func() error, lookUp 
 			return err
 		}
 		if n%int(exitIPEvery/probeEvery) == 0 {
-			lookUp()
+			if err := lookUp(); err != nil {
+				return err
+			}
 		}
 	}
 }
@@ -576,7 +578,9 @@ func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engin
 	if err != nil {
 		return nil, config, err
 	}
-	p.set(func() { l.online(exitIP) })
+	if err := p.connected(ctx, port.Number, l, exitIP); err != nil {
+		return nil, config, err
+	}
 	log.Printf("Port %d is online", port.Number)
 	return process, config, nil
 }

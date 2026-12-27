@@ -225,7 +225,7 @@ func TestWatch(t *testing.T) {
 				return errDown
 			}
 			return nil
-		}, func() { lookUps = append(lookUps, time.Since(begin)) })
+		}, func() error { lookUps = append(lookUps, time.Since(begin)); return nil })
 		if err != errDown || len(probes) != 130 {
 			t.Fatalf("err = %v after %d probes: one failed probe is a drop", err, len(probes))
 		}
@@ -238,6 +238,9 @@ func TestWatch(t *testing.T) {
 		}
 		if len(lookUps) != 2 || lookUps[1]-lookUps[0] != 30*time.Minute {
 			t.Errorf("Exit IP lookups at %v", lookUps)
+		}
+		if err := watch(t.Context(), 1, func() error { return nil }, func() error { return errSameExitIP }); err != errSameExitIP {
+			t.Errorf("err = %v: a lookup can end it too", err)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()

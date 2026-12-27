@@ -23,6 +23,8 @@ type State struct {
 	Fingerprint string  `json:"fingerprint,omitempty"`
 	Device      *Device `json:"device,omitempty"` // nil when signed out
 	Ports       []Port  `json:"ports,omitempty"`
+	// Pools are the known Servers of the Locations in use, by hma.Location.Key.
+	Pools map[string][]Server `json:"pools,omitempty"`
 	// AttemptsFullAt is when the bucket of connection attempts is full again, in
 	// Unix ms; see pace.Bucket. It outlives serve, so that a crash loop cannot
 	// exceed the limit.
@@ -35,7 +37,16 @@ type Port struct {
 	Location    string `json:"location"` // hma.Location.Name
 	LocationKey string `json:"locationKey"`
 	Server      string `json:"server"` // IPv4 address
+	Proven      bool   `json:"proven"` // it was online on this Server
 	On          bool   `json:"on"`     // as the user left it; also true for a failed Port
+}
+
+// Server is one VPN server of a Location. The times are Unix ms, 0 for never.
+type Server struct {
+	IP        string `json:"ip"`
+	SeenAt    int64  `json:"seenAt"` // in an answer of HMA
+	OKAt      int64  `json:"okAt,omitempty"`
+	RefusedAt int64  `json:"refusedAt,omitempty"`
 }
 
 // Device is the non-secret part of the registration under the License.
