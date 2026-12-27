@@ -311,17 +311,119 @@ func TestIncidentMovesNoPort(t *testing.T) {
 	})
 }
 
+// For so long that the retries of the Ports are minutes apart, and no Incident
+// joins them.
+func TestLongOutageMovesNoPort(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		n := newNetwork(t, 6, 12)
+		defer n.close()
+		for i := range 6 {
+			n.run(i + 1)
+		}
+		time.Sleep(time.Minute)
+		for i := range 12 {
+			n.fail(errTimeout, fmt.Sprintf("s%d", i+1))
+		}
+		for i := range 6 {
+			n.drop(i + 1)
+			time.Sleep(5 * time.Second)
+		}
+		time.Sleep(12 * time.Hour)
+		n.set(func() {
+			for number, l := range n.live {
+				if l.misses != 0 {
+					t.Errorf("Port %d would move at its next failure or the one after: %d misses", number, l.misses)
+				}
+			}
+			clear(n.fails)
+		})
+		time.Sleep(35 * time.Minute)
+		for i := range 6 {
+			own := fmt.Sprintf("s%d", i+1)
+			if r := n.row(t, i+1); r.State != stateOnline || r.ExitIP != own || strings.Trim(n.tried(i+1), own+" ") != "" {
+				t.Errorf("row = %+v, tried %s", r, n.tried(i+1))
+			}
+		}
+	})
+}
+
+// Once another Port shows that the network works, a dead Server is left.
+func TestDeadServerBesideOnlinePort(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		n := newNetwork(t, 2, 3)
+		defer n.close()
+		n.run(1)
+		n.run(2)
+		time.Sleep(time.Minute)
+		n.fail(errTimeout, "s1", "s2")
+		n.drop(1)
+		time.Sleep(20 * time.Second) // no Incident
+		n.drop(2)
+		time.Sleep(6 * time.Hour)
+		if tried := n.tried(1) + " " + n.tried(2); strings.Contains(tried, "s3") {
+			t.Fatalf("moved with no Port online: %s", tried)
+		}
+		n.fail(nil, "s2")
+		time.Sleep(4 * time.Hour) // s1 is no longer dead at the end
+		synctest.Wait()
+		if r := n.row(t, 1); r.State != stateOnline || r.ExitIP != "s3" {
+			t.Errorf("row = %+v after %s", r, n.tried(1))
+		}
+
+		n.fail(errTimeout, "s3")
+		n.fail(nil, "s1")
+		n.set(func() { n.tries[1] = nil })
+		n.drop(1)
+		time.Sleep(15 * time.Minute)
+		n.want(t, "the other one online all the time", 1, "s3 s3 s1", stateOnline, "")
+		n.want(t, "undisturbed", 2, n.tried(2), stateOnline, "")
+	})
+}
+
+// Ports that cannot come online whatever the network does are no reason to wait.
+func TestDeadServerBesideStuckPort(t *testing.T) {
+	for name, err := range map[string]error{"port taken": errPortTaken, "every Server refuses": errRefused, "stopped": nil} {
+		t.Run(name, func(t *testing.T) {
+			bubble(t, func(t *testing.T) {
+				n := newNetwork(t, 2, 3)
+				defer n.close()
+				n.set(func() {
+					next := n.account.state
+					next.Ports, next.Pools = slices.Clone(next.Ports), maps.Clone(next.Pools)
+					next.Ports[1].LocationKey, next.Ports[1].Server = "M", "m1"
+					next.Pools["M"] = pool.Merge(nil, []string{"m1"}, nil, time.Now())
+					n.account.state = next
+				})
+				n.fail(err, "m1")
+				n.run(2)
+				synctest.Wait()
+				if err == nil {
+					if _, err := n.stop(t.Context(), Selection{Number: 2}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				n.fail(errTimeout, "s1")
+				n.run(1)
+				time.Sleep(3 * time.Minute)
+				n.want(t, "moved", 1, "s1 s2", stateOnline, "")
+			})
+		})
+	}
+}
+
 // The first failure is judged before the second one shows that it was no
 // accident: its mark stays, but the Port does not move while the Incident lasts.
 func TestFirstFailureOfIncident(t *testing.T) {
 	bubble(t, func(t *testing.T) {
-		n := newNetwork(t, 2, 4)
+		n := newNetwork(t, 3, 5)
 		defer n.close()
 		n.fail(errTimeout, "s1", "s2")
+		n.run(3) // online, or no failure would count
+		synctest.Wait()
 		n.run(1)
 		synctest.Wait()
 		n.run(2) // 2 to 5 s later
-		time.Sleep(100 * time.Second)
+		time.Sleep(102 * time.Second)
 		dead := func(server string) (dead bool) {
 			n.set(func() { dead = n.health.Dead(server, time.Now()) })
 			return dead

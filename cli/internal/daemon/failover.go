@@ -181,6 +181,7 @@ func (p *ports) sameExitIP(number int, exitIP string) error {
 func (p *ports) judge(number int, l *live, err error) {
 	now := time.Now()
 	port, dropped := p.port(number), l.state == stateOnline
+	l.stuck = false
 	switch {
 	case errors.Is(err, errRefused):
 		// A refusal does not start an Incident: the network works if the Server can
@@ -205,12 +206,33 @@ func (p *ports) judge(number int, l *live, err error) {
 		if dropped {
 			return
 		}
+		// Only a Port that is online proves that the network works. In a long outage
+		// the retries drift too far apart for an Incident. A Port still shows online
+		// for up to 38 s after the network is gone, but a connection that is begun
+		// then takes longer to fail.
+		if !p.otherOnline(number) && p.otherTrying(number) {
+			l.misses = 0 // or one failure would do once another Port is back
+			return
+		}
 		if l.misses++; port.Proven && l.misses < provenTries {
 			return
 		}
 		l.misses = 0
 		p.health.Bury(port.Server, now)
+	default:
+		l.stuck = true
 	}
+}
+
+// otherTrying says whether another Port would come online if the network works,
+// as far as is known. It needs account.mu.
+func (p *ports) otherTrying(number int) bool {
+	for other, l := range p.live {
+		if other != number && l.running() && !l.stuck {
+			return true
+		}
+	}
+	return false
 }
 
 // outlook completes the reason of a failure with what happens next. The Port has

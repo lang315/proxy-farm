@@ -103,7 +103,8 @@ It first tries the same Server, so that the exit IP stays the same. It moves to 
 Server of the same Location, never to another Location, when its own
 
 - does not answer: two attempts in a row, or one if the Port was never online on it. That
-  Server is left out for 2 hours.
+  Server is left out for 2 hours. This counts only while another Port is online, which
+  shows that your network works, or if no other Port is trying to connect.
 - refuses the credentials. That Server is left out for 7 days, or until `pfarm` gets new
   credentials. If the Device password may be the reason, `pfarm` gets a new one first, at
   most every 6 hours, and does not hold it against the Server.
@@ -111,8 +112,11 @@ Server of the same Location, never to another Location, when its own
 
 When several Ports lose their connection within 15 seconds, the network is the likely
 cause, so they all stay where they are until 2 minutes have passed without another
-failure. A single Port has nothing to compare with, so a long network outage can move it;
-so can an outage of several hours with many Ports.
+failure. While no Port is online they also stay, however long the outage lasts, and come
+back with the same exit IPs. The price: if all your Ports are down because their Servers
+really are dead, each keeps trying its own Server until one Port is online or you run
+`pfarm rotate <port number>`. A single Port has nothing to compare with, so a long network
+outage can move it.
 
 If no other Server is free, a Port whose Server does not answer keeps trying it. If every
 free Server refuses the credentials, `ls` shows the Port as `failed`: it makes no attempts,

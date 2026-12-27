@@ -133,6 +133,7 @@ type live struct {
 
 	failures int                // since it was online or the user started it
 	misses   int                // failed connects in a row to a Server that may be dead
+	stuck    bool               // the latest failure had a cause that a working network does not end
 	next     time.Time          // of the next attempt, while retrying
 	wake     context.CancelFunc // ends the wait for it
 
