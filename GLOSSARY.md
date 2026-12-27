@@ -1,0 +1,67 @@
+# Proxy Farm
+
+Proxy Farm turns one VPN subscription into many local proxies, each with its own exit IP. The desktop app and the `pfarm` CLI share this language.
+
+## Language
+
+### Proxies
+
+**Port**:
+One local SOCKS5/HTTP proxy together with the VPN tunnel behind it, pinned to one **Server**. It is the thing a user adds, starts, stops and removes.
+_Avoid_: Proxy, tunnel, slot, instance
+
+**Port number**:
+The TCP number a **Port** listens on, such as 31001. In the CLI it is also how a user names the **Port**.
+_Avoid_: Port (when only the number is meant)
+
+**Exit IP**:
+The public address that websites see for traffic sent through a **Port**.
+_Avoid_: Proxy IP, public IP
+
+**Change IP**:
+Moving a **Port** to another **Server** of the same **Location** so that it gets a new **Exit IP**. The CLI command is `rotate`.
+_Avoid_: Reconnect, refresh
+
+### VPN side
+
+**Provider**:
+A VPN service whose subscription Proxy Farm can use, such as HMA.
+_Avoid_: Vendor, VPN
+
+**License**:
+The HMA subscription, identified by its license key, which allows a limited number of **Devices**.
+_Avoid_: Wallet key, activation code, subscription
+
+**Device**:
+One registration under a **License**, with its own tunnel credentials. The desktop app, the CLI and the HMA app are each a separate **Device**.
+_Avoid_: Machine, client
+
+**Location**:
+A place a **Provider** sells, usually a city, served by a **Server pool**.
+_Avoid_: Target, region, country
+
+**Server**:
+One VPN endpoint of a **Location** that a **Port** connects to. Two **Ports** never share a **Server**.
+_Avoid_: Gateway, node, host
+
+**Server pool**:
+All the **Servers** currently known for one **Location**.
+_Avoid_: Server list, catalog
+
+### Server health
+
+**Refused server**:
+A **Server** that rejected this **Device**'s credentials, although other **Servers** may accept them.
+_Avoid_: Banned, blocked
+
+**Dead server**:
+A **Server** that does not answer, set aside for a while before it is tried again.
+_Avoid_: Offline, down
+
+**Failover**:
+Moving a **Port** to another **Server** of the same **Location** because its own is dead or refused. Unlike **Change IP**, no user asked for it.
+_Avoid_: Rotation, switch
+
+**Incident**:
+Several **Ports** dropping at almost the same time, which points at the network or the **Provider** and so marks no **Server** as dead.
+_Avoid_: Outage, mass failure
