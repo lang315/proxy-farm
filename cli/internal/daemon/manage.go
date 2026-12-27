@@ -58,7 +58,16 @@ func (p *ports) start(ctx context.Context, in Selection) ([]Outcome, error) {
 	if err != nil {
 		return nil, err
 	}
-	undiscovered := p.discover(ctx, keys)
+	undiscovered := map[string]error{}
+	if err := p.account.recheck(ctx); err == nil {
+		undiscovered = p.discover(ctx, keys)
+	} else {
+		// The credentials there are may still work.
+		log.Printf("starting Ports all the same: %v", err)
+		for _, key := range keys {
+			undiscovered[key] = err
+		}
+	}
 	p.refetchOld(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, err // the client is gone: switch nothing on
@@ -249,6 +258,9 @@ func (p *ports) export(_ context.Context, in ExportRequest) ([]Proxy, error) {
 	for _, port := range a.state.Ports {
 		if !port.On {
 			continue
+		}
+		if a.secrets.ProxyPassword == "" {
+			return nil, errNotSignedIn
 		}
 		u := url.URL{Scheme: "socks5", User: url.UserPassword(proxyUser, a.secrets.ProxyPassword), Host: net.JoinHostPort(host, strconv.Itoa(port.Number))}
 		proxies = append(proxies, Proxy{port.Number, port.Location, u.String()})

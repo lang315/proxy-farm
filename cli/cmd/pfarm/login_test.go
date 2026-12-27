@@ -241,7 +241,7 @@ func TestLoginFailures(t *testing.T) {
 		}
 		return string(a) + string(b)
 	}
-	before := snapshot()
+	credentialsAt := regexp.MustCompile(`"credentialsAt":\d+`)
 	status := func(code int) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
 	}
@@ -268,6 +268,11 @@ func TestLoginFailures(t *testing.T) {
 		if key == "" {
 			key = licenseKey
 		}
+		want := snapshot()
+		if c.path == passagePath {
+			// HMA may have replaced the password; the rest of the sign-in stays.
+			want = credentialsAt.ReplaceAllString(want, `"credentialsAt":0`)
+		}
 		hma.setFail(c.path, c.h)
 		hma.take()
 		r := login(t, dir, key)
@@ -277,7 +282,7 @@ func TestLoginFailures(t *testing.T) {
 		if got := len(hma.take()); got != c.calls {
 			t.Errorf("%s: %d calls, want %d (no retry)", name, got, c.calls)
 		}
-		if snapshot() != before {
+		if snapshot() != want {
 			t.Errorf("%s: the existing sign-in changed", name)
 		}
 	}

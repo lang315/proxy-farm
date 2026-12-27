@@ -77,6 +77,10 @@ func (a *account) save(next store.State) error {
 	return nil
 }
 
+// signedIn needs mu. The secrets can be missing although there is a Device: after
+// a crash in the middle of logout, or if somebody has deleted the file.
+func (a *account) signedIn() bool { return a.state.Device != nil && a.secrets.LicenseKey != "" }
+
 func (a *account) login(ctx context.Context, in LoginRequest) (struct{}, error) {
 	key := strings.TrimSpace(in.Key)
 	if key == "" {
@@ -115,11 +119,15 @@ func (a *account) register(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
+	password, ca, err := a.replacePassword(ctx, r.Tenant, r.DeviceUDID, r.AccessToken)
+	if err != nil {
+		return err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	secrets := store.Secrets{LicenseKey: key, DevicePassword: r.Password, RefreshToken: r.RefreshToken, ProxyPassword: cmp.Or(a.secrets.ProxyPassword, rand.Text())}
+	secrets := store.Secrets{LicenseKey: key, DevicePassword: password, RefreshToken: r.RefreshToken, ProxyPassword: cmp.Or(a.secrets.ProxyPassword, rand.Text())}
 	redact.Add(secrets.ProxyPassword)
-	device := store.Device{Tenant: r.Tenant, ContainerID: r.ContainerID, UDID: r.DeviceUDID, CA: r.CA, CredentialsAt: time.Now().UnixMilli()}
+	device := store.Device{Tenant: r.Tenant, ContainerID: r.ContainerID, UDID: r.DeviceUDID, CA: ca, CredentialsAt: time.Now().UnixMilli()}
 	if err := a.adopt(secrets, device); err != nil {
 		return err
 	}

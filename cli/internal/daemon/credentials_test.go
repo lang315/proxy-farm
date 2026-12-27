@@ -25,9 +25,12 @@ func (n *network) credentialsOf(age time.Duration, problem *error) *int {
 		if !still {
 			return nil
 		}
-		n.set(func() { *fetches++ })
-		time.Sleep(10 * time.Second)
 		var err error
+		n.set(func() { *fetches++; err = n.account.distrust() })
+		if err != nil {
+			return err
+		}
+		time.Sleep(10 * time.Second)
 		n.set(func() { err = *problem })
 		if err != nil {
 			n.account.postpone(err)
@@ -157,6 +160,55 @@ func TestRefusedWithOldPassword(t *testing.T) {
 		}
 		n.wantFetches(t, "one for both", fetches, 1)
 		n.wantRefused(t, "old password", "")
+	})
+}
+
+// The answer with the new password got lost. A Port that is refused after that,
+// also one that was connecting already, gets another one and blames no Server.
+func TestRefusedAfterLostAnswer(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		n := newNetwork(t, 3, 4)
+		defer n.close()
+		var problem error
+		fetches := n.credentialsOf(time.Hour, &problem)
+		n.begin(3, func(ctx context.Context, l *live) error { // online all the time
+			n.set(func() { l.online("s3") })
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		tries := 0 // guarded by account.mu
+		n.begin(2, func(ctx context.Context, l *live) error {
+			if _, _, err := n.credentials(l); err != nil {
+				return err
+			}
+			n.set(func() { tries++ })
+			time.Sleep(10 * time.Second)
+			stale := false
+			n.set(func() { stale = l.credentialsAt < n.valid })
+			if stale {
+				return errRefused
+			}
+			if err := n.connected(ctx, 2, l, "s2"); err != nil {
+				return err
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		time.Sleep(time.Second)
+		n.goStale()
+		n.set(func() {
+			if err := n.account.distrust(); err != nil {
+				t.Error(err)
+			}
+		})
+		n.run(1)
+		time.Sleep(35 * time.Second)
+		n.want(t, "after the mark", 1, "s1 s1", stateOnline, "")
+		if r := n.row(t, 2); r.State != stateOnline || tries != 2 {
+			t.Errorf("row = %+v after %d tries", r, tries)
+		}
+		n.wantFetches(t, "one for both", fetches, 1)
+		n.wantRefused(t, "lost answer", "")
 	})
 }
 

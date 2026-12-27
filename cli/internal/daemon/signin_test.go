@@ -1,13 +1,16 @@
 package daemon
 
 import (
+	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -60,6 +63,10 @@ func newBackend(t *testing.T) *backend {
 			panic(http.ErrAbortHandler)
 		case status != 0:
 			w.WriteHeader(status)
+		case call == "get-exact-application-licenses":
+			io.WriteString(w, `[{"id":"c","walletKeys":["TEST00"]}]`)
+		case call == "credentials" && !strings.Contains(r.URL.Path, device):
+			w.WriteHeader(410) // that Device was removed
 		case call == "credentials":
 			fmt.Fprintf(w, `{"data":{"credentials":{"device_udid":%q,"device_password":"password-%d","openvpn_ca_certificate":"CA"}}}`, device, n)
 		default:
@@ -175,7 +182,7 @@ func TestRenewalFailures(t *testing.T) {
 			t.Errorf("err = %v, want %v", err, want)
 		}
 	}
-	for _, status := range []int{503, 500, -1} {
+	for _, status := range []int{503, 500, 429, 408, -1} {
 		b.status["renew"] = status
 		fails(hma.ErrNetwork)
 		b.want(t, fmt.Sprintf("renewal: %d", status), "renew")
@@ -314,5 +321,172 @@ func TestLogoutMeanwhile(t *testing.T) {
 	b.want(t, "in all", "renew")
 	if s, err := store.LoadSecrets(b.dir); err != nil || s != (store.Secrets{}) {
 		t.Errorf("secrets = %+v, %v", s, err)
+	}
+}
+
+// HMA has replaced the password, but the answer got lost.
+func TestLostCredentials(t *testing.T) {
+	for name, call := range map[string]func(b *backend) error{
+		"login": func(b *backend) error { _, err := b.login(t.Context(), LoginRequest{Key: "TEST00"}); return err },
+		"fetch": func(b *backend) error { return b.fetchCredentials(t.Context(), func() bool { return true }) },
+	} {
+		b := newBackend(t)
+		b.token(t, "")
+		b.state.Device.CredentialsAt = time.Now().UnixMilli()
+		before := b.secrets
+		b.status["credentials"] = -1
+		if err := call(b); !errors.Is(err, hma.ErrNetwork) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		saved, err := store.Load(b.dir)
+		if err != nil || saved.Device == nil || saved.Device.CredentialsAt != 0 || b.state.Device.CredentialsAt != 0 || saved.Device.UDID != oldDevice || b.secrets != before {
+			t.Errorf("%s: saved %+v, %v", name, saved.Device, err)
+		}
+		b.want(t, name, map[string][]string{
+			"login": {"renew", "get-exact-application-licenses", "associate-license", "credentials"},
+			"fetch": {"renew", "credentials"},
+		}[name]...)
+		b.status["credentials"] = 0
+		b.tryNow()
+		b.token(t, "")
+		b.want(t, name+": later", "credentials")
+		if b.state.Device.CredentialsAt == 0 || b.secrets.DevicePassword == before.DevicePassword {
+			t.Errorf("%s: device = %+v", name, b.state.Device)
+		}
+	}
+
+	// A wrong key does not get that far.
+	b := newBackend(t)
+	at := b.state.Device.CredentialsAt
+	if _, err := b.login(t.Context(), LoginRequest{Key: "WRONG0"}); !errors.Is(err, hma.ErrNoLicense) || at == 0 || b.state.Device.CredentialsAt != at {
+		t.Errorf("err = %v, device = %+v", err, b.state.Device)
+	}
+}
+
+// HMA answers 410 for a removed Device although the access token looks good.
+func TestRemovedDevice(t *testing.T) {
+	b := newBackend(t)
+	p := newPorts(t.Context(), b.account, nil, "", DefaultListen, 12, Options{})
+	defer p.close()
+	b.token(t, "")
+	b.status["renew"], b.device = 410, newDevice
+	if err := b.fetchCredentials(t.Context(), func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	b.want(t, "credentials", "renew", "credentials", "renew", "associate-license", "credentials")
+	if d := b.state.Device; d.UDID != newDevice || d.CredentialsAt == 0 || d.Problem != "" {
+		t.Errorf("device = %+v", d)
+	}
+	b.status["renew"], b.status["discover"] = 0, 410
+	p.discover(t.Context(), []string{"L"})
+	b.want(t, "discovery", "discover", "renew", "discover")
+}
+
+// A command repeats what HMA has refused, whether or not the token looks good,
+// and an online Port does not lose its connection to it.
+func TestRecheck(t *testing.T) {
+	b := newBackend(t)
+	next := b.state
+	next.Ports = []store.Port{{Number: 31001, Location: "loc", LocationKey: "L", Server: "s1", On: true}}
+	next.Pools = map[string][]store.Server{"L": {{IP: "s1", SeenAt: time.Now().UnixMilli()}, {IP: "s2", SeenAt: time.Now().UnixMilli()}}}
+	if err := b.save(next); err != nil {
+		t.Fatal(err)
+	}
+	p := newPorts(t.Context(), b.account, nil, "", DefaultListen, 12, Options{})
+	defer p.close()
+	l := p.begin(31001, func(ctx context.Context, l *live) error {
+		p.set(func() { l.online("s1") })
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	<-l.settled
+	all := Selection{All: true}
+	commands := func(what string, calls ...string) {
+		t.Helper()
+		if _, err := p.rotate(t.Context(), Selection{Number: 31001}); !isSignInError(errors.Unwrap(err)) {
+			t.Errorf("%s: rotate: %v", what, err)
+		}
+		b.want(t, what+": rotate", calls...)
+		if out, err := p.start(t.Context(), all); err != nil || len(out) != 1 || out[0].Problem != "" {
+			t.Errorf("%s: start = %+v, %v", what, out, err)
+		}
+		b.want(t, what+": start", calls...)
+		if l.ctx.Err() != nil || b.denied() == nil {
+			t.Errorf("%s: the connection ended (%v) or the problem is gone (%v)", what, l.ctx.Err(), b.denied())
+		}
+	}
+
+	works := func(what, call string) {
+		t.Helper()
+		b.status[call] = 0
+		if _, err := p.start(t.Context(), all); err != nil || b.state.Device.Problem != "" || b.state.Device.CredentialsAt == 0 {
+			t.Errorf("%s: err = %v, device = %+v", what, err, b.state.Device)
+		}
+		b.want(t, what+": works again", call)
+	}
+
+	// The access token is rejected before its time, and there is no new one.
+	b.token(t, "")
+	b.state.Device.CredentialsAt = time.Now().UnixMilli()
+	b.status["renew"], b.status["associate-license"] = 403, 403
+	if _, _, err := b.session(t.Context(), b.accessToken); !isSignInError(err) {
+		t.Fatal(err)
+	}
+	b.want(t, "rejected", "renew", "renew", "associate-license")
+	commands("token", "associate-license")
+	works("token", "associate-license")
+
+	b.status["credentials"] = 400
+	if err := b.fetchCredentials(t.Context(), func() bool { return true }); !isSignInError(err) {
+		t.Fatal(err)
+	}
+	b.want(t, "refused", "credentials")
+	commands("credentials", "credentials")
+	works("credentials", "credentials")
+
+	if _, err := p.start(t.Context(), all); err != nil {
+		t.Error(err)
+	}
+	b.want(t, "no problem")
+}
+
+// A crash in the middle of logout, or somebody has deleted secrets.json.
+func TestSecretsMissing(t *testing.T) {
+	p := testPorts(t, onePort())
+	defer p.close()
+	p.account.secrets = store.Secrets{}
+	if err := p.ready(); err != errNotSignedIn {
+		t.Errorf("ready = %v", err)
+	}
+	if _, _, err := p.credentials(&live{}); err != errNotSignedIn {
+		t.Errorf("credentials: %v", err)
+	}
+	if out, err := p.export(t.Context(), ExportRequest{}); err != errNotSignedIn {
+		t.Errorf("export = %+v, %v", out, err)
+	}
+	p.recover()
+	if row := p.only(t); row.State != stateFailed || row.LastError != errNotSignedIn.Error() {
+		t.Errorf("row = %+v", row)
+	}
+}
+
+// The client goes away while the credentials are fetched.
+func TestAddInterrupted(t *testing.T) {
+	b := newBackend(t)
+	data, err := json.Marshal(locationCache{time.Now().UnixMilli(), []hma.Location{{Name: "loc", Key: "L"}}})
+	if err == nil {
+		err = os.WriteFile(filepath.Join(b.dir, "locations.json"), data, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.state.Pools = map[string][]store.Server{"L": {{IP: "s1", SeenAt: time.Now().UnixMilli()}}}
+	b.state.Device.CredentialsAt = time.Now().Add(-8 * 24 * time.Hour).UnixMilli()
+	p := newPorts(t.Context(), b.account, &locations{account: b.account}, "", DefaultListen, 12, Options{})
+	defer p.close()
+	ctx, cancel := context.WithCancel(t.Context())
+	p.fetch = func(context.Context, func() bool) error { cancel(); return nil }
+	if out, err := p.add(ctx, AddRequest{"loc", 1}); ctx.Err() == nil || !errors.Is(err, context.Canceled) || len(b.state.Ports) != 0 {
+		t.Errorf("add = %+v, %v; Ports %+v", out, err, b.state.Ports)
 	}
 }

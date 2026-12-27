@@ -20,7 +20,7 @@ func (p *ports) recover() {
 	for _, port := range all {
 		switch {
 		case !port.On:
-		case a.state.Device == nil || a.secrets.DevicePassword == "":
+		case !a.signedIn():
 			p.holdBack(port, errNotSignedIn.Error())
 		case started == p.limit:
 			p.holdBack(port, p.full())

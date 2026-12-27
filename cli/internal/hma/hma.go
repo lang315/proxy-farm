@@ -44,7 +44,8 @@ var (
 	ErrNetwork   = errors.New("network problem")
 	ErrResponse  = errors.New("unexpected answer from HMA")
 
-	// ErrUnauthorized is the ErrRejected of a token that HMA does not accept.
+	// ErrUnauthorized is the ErrRejected of a token that HMA does not accept, or
+	// of a Device that it no longer has.
 	ErrUnauthorized = fmt.Errorf("%w", ErrRejected)
 )
 
@@ -84,11 +85,9 @@ func NewFingerprint() string {
 	return hex.EncodeToString(b)
 }
 
-// Registration is what joining a License yields. Password and RefreshToken are
-// secrets.
+// Registration is what joining a License yields.
 type Registration struct {
-	Tenant, ContainerID, CA string
-	Password                string
+	Tenant, ContainerID string
 	Session
 }
 
@@ -101,9 +100,8 @@ type Session struct {
 
 var udidTenant = regexp.MustCompile(`^U1\.([0-9a-fA-F-]{36})\.`)
 
-// Register looks up the License of key, binds the Device of fingerprint to it
-// and fetches that Device's credentials. Nothing is retried. The same key and
-// fingerprint give the same Device.
+// Register looks up the License of key and binds the Device of fingerprint to
+// it. Nothing is retried. The same key and fingerprint give the same Device.
 func (c *Client) Register(ctx context.Context, key, fingerprint, tenant string) (Registration, error) {
 	var r Registration
 	var err error
@@ -115,12 +113,12 @@ func (c *Client) Register(ctx context.Context, key, fingerprint, tenant string) 
 	}
 	// The backend echoes the tenant it really bound the Device under.
 	r.Tenant = TenantOf(r.DeviceUDID, tenant)
-	r.Password, r.CA, err = c.Credentials(ctx, r.Tenant, r.DeviceUDID, r.AccessToken)
-	return r, err
+	return r, nil
 }
 
 // Credentials fetches the VPN password and CA certificate of a Device. The
-// password is a new one each time and replaces the one before.
+// password is a new one each time. It replaces the one before as soon as HMA has
+// seen the call, even if the answer gets lost.
 func (c *Client) Credentials(ctx context.Context, tenant, udid, accessToken string) (password, ca string, err error) {
 	var passage struct {
 		Status struct {
@@ -290,9 +288,9 @@ func (c *Client) call(ctx context.Context, step, method, address string, header 
 	}
 	defer response.Body.Close()
 	switch code := response.StatusCode; {
-	case code >= 500:
+	case code >= 500 || code == 429 || code == 408: // it passes
 		return fmt.Errorf("%w: HMA answered HTTP %d during %s", ErrNetwork, code, step)
-	case code == 401 || code == 403:
+	case code == 401 || code == 403 || code == 410:
 		return fmt.Errorf("%w: HTTP %d during %s", ErrUnauthorized, code, step)
 	case code < 200 || code >= 300:
 		return fmt.Errorf("%w: HTTP %d during %s", ErrRejected, code, step)

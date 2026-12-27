@@ -281,6 +281,9 @@ func (p *ports) add(ctx context.Context, in AddRequest) (AddResult, error) {
 		return AddResult{}, err
 	}
 	p.refetchOld(ctx)
+	if err := ctx.Err(); err != nil {
+		return AddResult{}, err // the client is gone: add nothing
+	}
 	runs, short, err := p.create(location, in.Count)
 	if err != nil {
 		return AddResult{}, err
@@ -345,7 +348,7 @@ func (p *ports) ready() error {
 	if p.ctx.Err() != nil {
 		return errors.New("pfarm serve is stopping")
 	}
-	if p.account.state.Device == nil { // possibly signed out a moment ago
+	if !p.account.signedIn() { // possibly signed out a moment ago
 		return errNotSignedIn
 	}
 	return nil

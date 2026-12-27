@@ -23,7 +23,7 @@ func (p *ports) credentials(l *live) (device store.Device, secrets store.Secrets
 	a := p.account
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.state.Device == nil {
+	if !a.signedIn() {
 		return device, secrets, errNotSignedIn
 	}
 	l.credentialsAt = a.state.Device.CredentialsAt
@@ -73,7 +73,10 @@ func (p *ports) refused(ctx context.Context, number int, l *live, err error) (_ 
 	suspect := false
 	p.set(func() {
 		d := p.account.state.Device
-		if ctx.Err() != nil || d == nil || l.state == stateOnline || l.credentialsAt != d.CredentialsAt || recent(d.CredentialsAt, refusedPause) {
+		if ctx.Err() != nil || d == nil || l.state == stateOnline {
+			return
+		}
+		if d.CredentialsAt != 0 && (l.credentialsAt != d.CredentialsAt || recent(d.CredentialsAt, refusedPause)) {
 			return
 		}
 		server := p.port(number).Server
@@ -85,11 +88,11 @@ func (p *ports) refused(ctx context.Context, number int, l *live, err error) (_ 
 	if suspect {
 		p.refetch(ctx, func() bool {
 			d := p.account.state.Device
-			return d != nil && d.CredentialsAt == l.credentialsAt && !paused(d)
+			return d != nil && (d.CredentialsAt == 0 || d.CredentialsAt == l.credentialsAt) && !paused(d)
 		})
 	}
 	p.set(func() {
-		if d := p.account.state.Device; d != nil && d.CredentialsAt != l.credentialsAt {
+		if d := p.account.state.Device; d != nil && d.CredentialsAt != 0 && d.CredentialsAt != l.credentialsAt {
 			l.failures = 0
 			// A Port that was online has to record its drop first.
 			if again = l.state != stateOnline && ctx.Err() == nil; again {

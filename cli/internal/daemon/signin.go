@@ -81,9 +81,15 @@ func (a *account) tryNow() {
 // error if it still does.
 func (a *account) recheck(ctx context.Context) error {
 	if state, _ := a.snapshot(); state.Device == nil || state.Device.Problem == "" {
-		return nil
+		return nil // without waiting for a fetch on its way
 	}
-	if _, _, err := a.session(ctx, ""); isSignInError(err) {
+	a.turn.Lock()
+	defer a.turn.Unlock()
+	_, device, err := a.token(ctx, "")
+	if err == nil && device.CredentialsAt == 0 {
+		err = a.fetch(ctx) // the token is good, so that was refused
+	}
+	if isSignInError(err) {
 		return err
 	}
 	return nil
@@ -115,16 +121,11 @@ func (a *account) postpone(err error) {
 // between leaves CredentialsAt 0, so that the next serve fetches new credentials
 // rather than blame the Servers. It needs turn and mu.
 func (a *account) adopt(secrets store.Secrets, device store.Device) error {
-	if old := a.state.Device; old != nil && old.CredentialsAt != 0 {
-		unsure, next := *old, a.state
-		unsure.CredentialsAt = 0
-		next.Device = &unsure
-		if err := store.Save(a.dir, next); err != nil {
-			return err
-		}
+	if err := a.distrust(); err != nil {
+		return err
 	}
 	if err := store.SaveSecrets(a.dir, secrets); err != nil {
-		return errors.Join(err, store.Save(a.dir, a.state))
+		return err
 	}
 	next := a.state
 	next.Device = &device
@@ -143,6 +144,30 @@ func (a *account) adopt(secrets store.Secrets, device store.Device) error {
 		a.renewed()
 	}
 	return nil
+}
+
+// distrust notes that the password may no longer be the Device's. It needs mu.
+func (a *account) distrust() error {
+	if a.state.Device == nil || a.state.Device.CredentialsAt == 0 {
+		return nil
+	}
+	device, next := *a.state.Device, a.state
+	device.CredentialsAt = 0
+	next.Device = &device
+	return a.save(next)
+}
+
+// replacePassword gets a new Device password. If the answer gets lost, or serve
+// dies, the old one may be gone all the same: then a refusal must lead to another
+// fetch, not count against the Servers. It needs the turn.
+func (a *account) replacePassword(ctx context.Context, tenant, udid, token string) (password, ca string, err error) {
+	a.mu.Lock()
+	err = a.distrust()
+	a.mu.Unlock()
+	if err != nil {
+		return "", "", err
+	}
+	return a.hma.Credentials(ctx, tenant, udid, token)
 }
 
 // tokenGood says whether the access token can be used. One that looked expired
@@ -188,6 +213,9 @@ func (a *account) token(ctx context.Context, rejected string) (string, store.Dev
 	if errors.Is(err, hma.ErrRejected) {
 		err = refusedSignIn(err)
 		a.postpone(err)
+		a.mu.Lock()
+		a.accessToken = "" // it may look good, but HMA has rejected it
+		a.mu.Unlock()
 	}
 	if err != nil {
 		return "", device, err
@@ -263,12 +291,12 @@ func (a *account) fetchOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	password, ca, err := a.hma.Credentials(ctx, device.Tenant, device.UDID, token)
+	password, ca, err := a.replacePassword(ctx, device.Tenant, device.UDID, token)
 	if errors.Is(err, hma.ErrUnauthorized) {
 		if token, device, err = a.token(ctx, token); err != nil {
 			return err
 		}
-		password, ca, err = a.hma.Credentials(ctx, device.Tenant, device.UDID, token)
+		password, ca, err = a.replacePassword(ctx, device.Tenant, device.UDID, token)
 	}
 	if err != nil {
 		return err
