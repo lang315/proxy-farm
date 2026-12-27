@@ -3,8 +3,8 @@
 Thanks for helping. Bug reports, fixes, translations and provider support are all
 welcome. By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-- Questions: [Discussions](https://github.com/huuhoa143/proxy-farm/discussions).
-- Bugs and feature requests: [Issues](https://github.com/huuhoa143/proxy-farm/issues).
+- Questions: [Discussions](https://github.com/lang315/proxy-farm/discussions).
+- Bugs and feature requests: [Issues](https://github.com/lang315/proxy-farm/issues).
 - Security problems: [SECURITY.md](SECURITY.md), never a public issue.
 
 For anything bigger than a small fix, open an issue or discussion first so we can agree
@@ -20,7 +20,7 @@ Requirements:
 - pnpm.
 
 ```bash
-git clone https://github.com/huuhoa143/proxy-farm.git
+git clone https://github.com/lang315/proxy-farm.git
 cd proxy-farm/app
 pnpm install
 pnpm start      # downloads the pinned sing-box once, then runs the app

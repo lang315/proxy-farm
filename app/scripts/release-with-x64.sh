@@ -48,7 +48,7 @@ NOTARIZE_PROFILE="${PROXYFARM_NOTARIZE_PROFILE:-PROXYFARM_NOTARIZE}"
 ENTITLEMENTS="$ROOT/entitlements.plist"
 SINGBOX_ENTITLEMENTS="$ROOT/entitlements.singbox.plist"
 PRODUCT_SLUG="ProxyFarm"
-GH_REPO="huuhoa143/proxy-farm"
+GH_REPO="lang315/proxy-farm"
 
 DRY_RUN=0
 RESUME=0

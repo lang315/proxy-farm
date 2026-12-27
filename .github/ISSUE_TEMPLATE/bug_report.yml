@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. Questions and setup help go to [Discussions](https://github.com/huuhoa143/proxy-farm/discussions), security problems to a [private advisory](https://github.com/huuhoa143/proxy-farm/security/advisories/new).
-        If your VPN provider rejects your account or plan, contact the provider first. See [SUPPORT.md](https://github.com/huuhoa143/proxy-farm/blob/main/SUPPORT.md).
+        Thanks for reporting. Questions and setup help go to [Discussions](https://github.com/lang315/proxy-farm/discussions), security problems to a [private advisory](https://github.com/lang315/proxy-farm/security/advisories/new).
+        If your VPN provider rejects your account or plan, contact the provider first. See [SUPPORT.md](https://github.com/lang315/proxy-farm/blob/main/SUPPORT.md).
   - type: checkboxes
     id: secrets
     attributes:

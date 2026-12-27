@@ -13,7 +13,7 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 // so they cannot drift apart. Pattern copied from lingoreup.
 const UPDATER = {
   provider: 'github' as const,
-  owner: process.env.UPDATER_REPO_OWNER || 'huuhoa143',
+  owner: process.env.UPDATER_REPO_OWNER || 'lang315',
   repo: process.env.UPDATER_REPO_NAME || 'proxy-farm',
   // Used by electron-updater to locate the per-user cache dir.
   updaterCacheDirName: 'proxyfarm-updater',

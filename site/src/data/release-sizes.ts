@@ -7,7 +7,7 @@ type Download = (typeof downloads)[number];
  * or an asset is missing, the fallback size in site.ts is used and the build says so.
  */
 export async function withLiveSizes(): Promise<Download[]> {
-  const api = `https://api.github.com/repos/huuhoa143/proxy-farm/releases/tags/v${release.version}`;
+  const api = `https://api.github.com/repos/lang315/proxy-farm/releases/tags/v${release.version}`;
   try {
     const res = await fetch(api, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

@@ -6,12 +6,12 @@ goes through GitHub.
 ## Where to ask
 
 - **Questions, setup help, ideas:**
-  [GitHub Discussions](https://github.com/huuhoa143/proxy-farm/discussions).
+  [GitHub Discussions](https://github.com/lang315/proxy-farm/discussions).
   Search first; your question may already be answered.
-- **Bugs:** open an [issue](https://github.com/huuhoa143/proxy-farm/issues/new/choose)
+- **Bugs:** open an [issue](https://github.com/lang315/proxy-farm/issues/new/choose)
   when the app does something wrong and you can describe how to reproduce it.
 - **Feature requests:** use the feature request form in
-  [Issues](https://github.com/huuhoa143/proxy-farm/issues/new/choose).
+  [Issues](https://github.com/lang315/proxy-farm/issues/new/choose).
 - **Security problems:** never in public. See [SECURITY.md](SECURITY.md).
 
 ## Problems with your VPN account

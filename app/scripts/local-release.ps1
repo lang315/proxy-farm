@@ -31,7 +31,7 @@
     ... 0.2.0 -Resume     # resume after a transient failure
     ... 0.2.0 -DryRun     # build + smoke only: no git or GitHub writes
 
-  GH_TOKEN is derived from `gh auth token -u huuhoa143` when unset.
+  GH_TOKEN is derived from `gh auth token -u lang315` when unset.
 #>
 
 param(
@@ -52,7 +52,7 @@ if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
 $ROOT = Split-Path -Parent $PSScriptRoot
 Set-Location $ROOT
 $StatePath = Join-Path $ROOT '.release-state-win.json'
-$GhRepo = 'huuhoa143/proxy-farm'
+$GhRepo = 'lang315/proxy-farm'
 $PackagedDir = Join-Path $ROOT 'out\Proxy Farm-win32-x64'
 
 # --- console helpers -------------------------------------------------------
@@ -106,7 +106,7 @@ try {
       $ghAuthOk = ($LASTEXITCODE -eq 0)
     } finally { $ErrorActionPreference = $prevEap }
     if (-not $ghAuthOk) {
-      $token = (gh auth token -u huuhoa143 2>$null)
+      $token = (gh auth token -u lang315 2>$null)
       if ($token) { $env:GH_TOKEN = $token } else { throw 'GH_TOKEN unset AND gh CLI not authenticated' }
     }
   }

@@ -15,7 +15,7 @@ Proxy Farm is maintained by volunteers. Security fixes go into the latest releas
 **Do not open a public issue, discussion or pull request for a vulnerability.**
 
 Report it privately through GitHub's private vulnerability reporting:
-<https://github.com/huuhoa143/proxy-farm/security/advisories/new>
+<https://github.com/lang315/proxy-farm/security/advisories/new>
 
 Please include:
 
