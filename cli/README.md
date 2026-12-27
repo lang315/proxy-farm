@@ -64,13 +64,13 @@ release a slot.
 pfarm locations us             # by country code, or the start of a country or city name
 pfarm add us-ny-new-york       # one Port
 pfarm add us-ny-new-york -n 3  # three more, each on its own Server
-pfarm ls                       # state, Location, exit IP, last error
+pfarm ls                       # state, Location, exit IP, next attempt, last error
 pfarm export                   # socks5://pfarm:PASSWORD@127.0.0.1:31001
 ```
 
 Port numbers start at 31001, skip numbers that are in use, and stay with their Port.
 At most 12 Ports can be switched on; change that with `pfarm serve --max-ports <n>`.
-`add` waits until each Port is online or has failed, and exits with code 1 if fewer
+`add` waits until each Port is online or has failed once, and exits with code 1 if fewer
 are online than you asked for.
 
 Use a Port as SOCKS5 or HTTP. With curl, write `socks5h://`, so that host names are
@@ -81,8 +81,11 @@ curl -x socks5h://pfarm:PASSWORD@127.0.0.1:31001 https://api.ipify.org
 curl -x http://pfarm:PASSWORD@127.0.0.1:31001 https://api.ipify.org
 ```
 
-A Port that fails stays in the list with the reason and lets no traffic through. Try
-it again with `pfarm start <port number>`.
+A Port that fails or loses its connection lets no traffic through and reconnects by
+itself to the same Server: after about 30 seconds, then 1, 2, 4 minutes and so on, up to
+30 minutes. `pfarm ls` shows it as `retrying`, with the reason and the next attempt. To
+try at once, run `pfarm start <port number>`. `rate-limited` means that the Port waits
+because too many connection attempts in a short time could get your HMA account suspended.
 
 ```bash
 pfarm stop 31001    # switch off; the Port keeps its number
@@ -99,11 +102,12 @@ Stopping `pfarm serve` stops every Port but switches none off. The next `serve`,
 after a reboot or a crash, starts the Ports that were on again, with the same Port
 number and Server, and leaves the others stopped. They start a few seconds apart and
 count against the same limit on connection attempts as before the restart, so with many
-Ports, or after many restarts, some stay `queued` for a while.
+Ports, or after many restarts, some stay `queued` or `rate-limited` for a while.
 
-A Port that cannot start says why in `pfarm ls`: you are signed out, another program
-has its number, or `--max-ports` is now lower than the number of Ports that are on (the
-lowest numbers start).
+A Port that cannot start says why in `pfarm ls`. If another program has its number, it
+keeps retrying and comes back once the number is free. It is `failed`, and waits for
+`pfarm start`, if you are signed out or if `--max-ports` is now lower than the number of
+Ports that are on (the lowest numbers start).
 
 If `serve` was killed, its sing-box processes may still run; the next `serve` stops
 them. It only ever stops a process that it has on record with the same process id,

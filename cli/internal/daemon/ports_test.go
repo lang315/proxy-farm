@@ -24,7 +24,7 @@ func testPorts(t *testing.T, state store.State) *ports {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newPorts(t.Context(), a, nil, "", 12, Options{})
+	return newPorts(t.Context(), a, nil, "", DefaultListen, 12, Options{})
 }
 
 // begin runs a Port with a pretended connection.

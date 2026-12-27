@@ -160,8 +160,9 @@ func TestRecoverUnderLowerLimit(t *testing.T) {
 	if r := pfarm(t, f.dir, "start", "all"); r.code != 1 || strings.Count(r.stderr, "limit of 1") != 2 {
 		t.Errorf("start all = %+v", r)
 	}
-	if got := states(f.ls(t)); got != "online failed failed" {
-		t.Errorf("states = %s", got)
+	time.Sleep(2 * time.Second) // more than the first back-off
+	if got := states(f.ls(t)); got != "online failed failed" || len(f.runs(t)) != 4 {
+		t.Errorf("states = %s, %d starts: one that was held back was tried by itself", got, len(f.runs(t)))
 	}
 	// A free place can be taken by one of them.
 	if r := pfarm(t, f.dir, "stop", strconv.Itoa(f.first)); r.code != 0 {
@@ -189,11 +190,13 @@ func TestRecoveryThatCannotStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.start(t)
-	rows := f.until(t, "failed and connecting", func(rows []row) bool { return states(rows) == "failed connecting" })
+	rows := f.until(t, "retrying and connecting", func(rows []row) bool { return states(rows) == "retrying connecting" })
 	if rows[0].Port != f.first || !strings.Contains(rows[0].LastError, "Port number is in use") {
 		t.Errorf("rows = %+v", rows)
 	}
+	// It comes back by itself once the number is free.
 	l.Close()
+	f.until(t, "back", func(rows []row) bool { return rows[0].State == "online" && rows[0].ExitIP == "203.0.113.1" })
 	f.serve.stop(t, syscall.SIGTERM)
 
 	// Signed out without the Ports having been switched off.
