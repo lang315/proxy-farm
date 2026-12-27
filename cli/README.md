@@ -124,7 +124,10 @@ pfarm rm 31001      # remove
 pfarm stop all      # start, stop and rm accept "all"
 ```
 
-`ls`, `locations`, `export` and `rotate` take `--json`.
+`ls`, `locations`, `add`, `start`, `export` and `rotate` take `--json`. `start --json`
+prints a list of Ports and `add --json` prints `{"ports": [...]}`. A Port that is not
+online has a `problem`, and `short` says why `add` added fewer than you asked for. The exit
+code and the messages on standard error stay the same.
 
 ## Restarts
 

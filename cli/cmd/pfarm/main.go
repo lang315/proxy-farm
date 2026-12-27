@@ -28,17 +28,18 @@ const usage = `Usage: pfarm <command>
 
 Commands:
   serve         run the main process that holds the Ports, in the foreground
-  add <location> [-n N]
+  add <location> [-n N] [--json]
                 add one Port, or N, in the Location with this name and wait until
                 each is online or has failed once; every Port gets its own Server;
                 exit code 1 if fewer than N are online; for the names see:
                 pfarm locations
   ls [--json]   show every Port; one that is not online keeps retrying, after 30 s
                 at first and up to 30 minutes later on
-  start <port number>|all
+  start <port number>|all [--json]
                 switch Ports on again and wait; a Port keeps its number, and its
-                Server unless another Port has taken it; one that is retrying is
-                tried now; exit code 1 if one of them is not online afterwards
+                Server unless another Port has taken it or it does not work; one
+                that is retrying is tried now; exit code 1 if one of them is not
+                online afterwards
   stop <port number>|all
                 switch Ports off; they stay in the list
   rm <port number>|all
@@ -116,8 +117,9 @@ func run(args []string) error {
 		flags.StringVar(&listen, "listen", daemon.DefaultListen, "")
 	case "add":
 		flags.IntVar(&count, "n", 1, "")
-	case "login", "logout", "start", "stop", "rm":
-	case "ls", "locations", "export", "rotate":
+		flags.BoolVar(&asJSON, "json", false, "print JSON")
+	case "login", "logout", "stop", "rm":
+	case "ls", "locations", "start", "export", "rotate":
 		flags.BoolVar(&asJSON, "json", false, "print JSON")
 		if command == "export" {
 			flags.StringVar(&host, "host", "", "")
@@ -179,9 +181,9 @@ func run(args []string) error {
 	case "locations":
 		return locations(dir, argument, asJSON)
 	case "add":
-		return add(dir, argument, count)
+		return add(dir, argument, count, asJSON)
 	case "start":
-		return start(dir, selection)
+		return start(dir, selection, asJSON)
 	case "stop":
 		return halt(dir, "stop", "stopped", selection)
 	case "rm":

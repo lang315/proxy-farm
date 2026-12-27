@@ -176,6 +176,34 @@ func TestPortLimit(t *testing.T) {
 		t.Errorf("%d processes", n)
 	}
 
+	// The same as JSON, with what failed.
+	type outcome struct {
+		row
+		Problem string
+	}
+	r = pfarm(t, f.dir, "start", "all", "--json")
+	var started []outcome
+	if err := json.Unmarshal([]byte(r.stdout), &started); err != nil || r.code != 1 || !strings.Contains(r.stderr, "limit of 2") || len(started) != 3 {
+		t.Fatalf("start all --json = %+v, %v", r, err)
+	}
+	for i, o := range started {
+		if online := i < 2; o.Port != f.first+i || (o.State == "online") != online || (o.ExitIP != "") != online || (o.Problem == "") != online {
+			t.Errorf("start all --json: %+v", o)
+		}
+	}
+	ok(t, f, "rm", "all")
+	if got := ok(t, f, "start", "all", "--json"); got != "[]\n" {
+		t.Errorf("start all --json without Ports = %q", got)
+	}
+	r = pfarm(t, f.dir, "add", "--json", ny, "-n", "3")
+	var added struct {
+		Ports []outcome
+		Short string
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &added); err != nil || r.code != 1 || !strings.Contains(r.stderr, "added 2 of 3") || len(added.Ports) != 2 || added.Ports[0].State != "online" || !strings.Contains(added.Short, "limit of 2") {
+		t.Errorf("add --json = %+v, %v", r, err)
+	}
+
 	for _, bad := range []string{"0", "-1", "x"} {
 		cmd := command(stateDir(t), "serve", "--sing-box", fakeSingbox, "--max-ports", bad)
 		if r := finish(t, cmd); r.code != 2 {

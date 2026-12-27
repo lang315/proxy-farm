@@ -14,12 +14,21 @@ import (
 
 const nothingToDo = "There are no Ports; nothing to do."
 
-// report prints the Ports that are online and returns why the others are not.
-func report(ports []daemon.Outcome) error {
+// report prints result as JSON, or the Ports that are online as text, and returns
+// why the others are not.
+func report(ports []daemon.Outcome, result any, asJSON bool) error {
+	if asJSON {
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			return err
+		}
+	}
 	var problems []error
 	for _, p := range ports {
 		if p.Problem != "" {
 			problems = append(problems, errors.New(p.Problem))
+			continue
+		}
+		if asJSON {
 			continue
 		}
 		fmt.Printf("Port %d is online in %s, Exit IP %s\n", p.Number, p.Location, cmp.Or(p.ExitIP, "unknown"))
@@ -27,27 +36,27 @@ func report(ports []daemon.Outcome) error {
 	return errors.Join(problems...)
 }
 
-func add(dir, location string, count int) error {
+func add(dir, location string, count int, asJSON bool) error {
 	var result daemon.AddResult
 	if err := call(dir, "add", daemon.AddRequest{Location: location, Count: count}, &result); err != nil {
 		return err
 	}
-	err := report(result.Ports)
+	err := report(result.Ports, result, asJSON)
 	if result.Short != "" {
 		err = errors.Join(err, fmt.Errorf("added %d of %d Ports: %s", len(result.Ports), count, result.Short))
 	}
 	return err
 }
 
-func start(dir string, selection daemon.Selection) error {
+func start(dir string, selection daemon.Selection, asJSON bool) error {
 	var ports []daemon.Outcome
 	if err := call(dir, "start", selection, &ports); err != nil {
 		return err
 	}
-	if len(ports) == 0 {
+	if len(ports) == 0 && !asJSON {
 		fmt.Println(nothingToDo)
 	}
-	return report(ports)
+	return report(ports, ports, asJSON)
 }
 
 // hostPattern is a host name or an IPv4 address: what can stand in a URL as is.
