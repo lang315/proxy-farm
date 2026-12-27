@@ -16,6 +16,7 @@ import (
 
 	"github.com/lang315/proxy-farm/cli/internal/daemon"
 	"github.com/lang315/proxy-farm/cli/internal/rpc"
+	"github.com/lang315/proxy-farm/cli/internal/singbox"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
@@ -25,6 +26,11 @@ Commands:
   serve         run the main process that holds the Ports, in the foreground
   ls [--json]   show every Port
   help          show this text
+
+Flags of serve:
+  --sing-box <path>   use this sing-box 1.14.2 (with gVisor, WireGuard and
+                      OpenVPN) instead of downloading the official release
+                      into the state directory on first use
 
 Environment:
   PFARM_STATE_DIR   state directory to use instead of the per-user default
@@ -61,11 +67,13 @@ func run(args []string) error {
 	command := args[0]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	var asJSON bool
+	var singboxPath string
 	switch command {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
 	case "serve":
+		flags.StringVar(&singboxPath, "sing-box", "", "")
 	case "ls":
 		flags.BoolVar(&asJSON, "json", false, "print JSON")
 	default:
@@ -83,16 +91,16 @@ func run(args []string) error {
 		return err
 	}
 	if command == "serve" {
-		return serve(dir)
+		return serve(dir, singbox.Source{Path: singboxPath, Release: release()})
 	}
 	return ls(dir, asJSON)
 }
 
-func serve(dir string) error {
+func serve(dir string, sb singbox.Source) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	context.AfterFunc(ctx, stop) // a second signal kills at once
-	return daemon.Run(ctx, dir)
+	return daemon.Run(ctx, dir, sb)
 }
 
 // call sends a command to serve.

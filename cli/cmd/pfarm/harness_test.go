@@ -19,7 +19,7 @@ import (
 
 const patience = 20 * time.Second
 
-var binary string
+var binary, fakeSingbox string
 
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
@@ -30,7 +30,14 @@ func TestMain(m *testing.M) {
 		}
 		defer os.RemoveAll(dir)
 		binary = filepath.Join(dir, "pfarm")
-		args := []string{"build", "-o", binary}
+		fakeSingbox = filepath.Join(dir, "sing-box")
+		// A path under testdata is only built when named.
+		if out, err := exec.Command("go", "build", "-o", fakeSingbox, "./testdata/fakesingbox").CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "go build fakesingbox: %v\n%s", err, out)
+			return 1
+		}
+		// pfarmtest lets a test point the download at a local server; see release_pfarmtest.go.
+		args := []string{"build", "-tags", "pfarmtest", "-o", binary}
 		if raceEnabled {
 			args = append(args, "-race") // a race in serve makes it exit non-zero
 		}
@@ -55,7 +62,11 @@ func stateDir(t *testing.T) string {
 }
 
 // command prepares one pfarm run; callers may add Stdin or Env before using it.
+// A plain "serve" gets the fake sing-box; see singbox_test.go for the download.
 func command(dir string, args ...string) *exec.Cmd {
+	if len(args) == 1 && args[0] == "serve" {
+		args = []string{"serve", "--sing-box", fakeSingbox}
+	}
 	cmd := exec.Command(binary, args...)
 	// HOME too, so that no bug can reach the real state directory.
 	cmd.Env = append(os.Environ(), "PFARM_STATE_DIR="+dir, "HOME="+filepath.Dir(dir), "XDG_STATE_HOME=")

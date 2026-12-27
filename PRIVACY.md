@@ -95,6 +95,15 @@ computer too, so HMA/Avast sees your real IP and your license key when you use H
 The optional rotate webhook is a local listener you turn on yourself. It does not
 contact anything.
 
+## The `pfarm` command-line program
+
+`pfarm` (Linux and macOS) is separate from the desktop app and shares no data with it.
+It collects nothing.
+
+| Destination | When | Why | What it sees |
+|---|---|---|---|
+| `https://github.com/SagerNet/sing-box/releases/download/v1.14.2/…`, which redirects to GitHub's download servers (`*.githubusercontent.com`) | On the first `pfarm serve`, and again only if the stored copy is gone or no longer matches its checksum. Never with `pfarm serve --sing-box <path>` | Download the official sing-box release, checked against a SHA-256 built into `pfarm` and kept in the state directory | Your real IP and the platform of the archive |
+
 ## Updates
 
 Update checks use electron-updater against this repository's GitHub Releases. Turning
