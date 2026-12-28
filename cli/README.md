@@ -1,0 +1,299 @@
+# pfarm
+
+`pfarm` is Proxy Farm on the command line, for a Linux server, an SSH session or a
+script. It turns one HMA subscription into local proxy **Ports**: each Port speaks
+SOCKS5 and HTTP, has its own tunnel to one VPN Server, and so has its own exit IP.
+It is separate from the desktop app and shares no data with it.
+
+`pfarm` is **new**. Its automated tests run against local stand-ins for HMA and
+sing-box, so expect rough edges with the real service and on real servers. Please
+[report them](https://github.com/lang315/proxy-farm/issues).
+
+## Requirements
+
+- Linux or macOS, amd64 or arm64.
+- **Alpine and other musl-based systems are not supported**: the official sing-box
+  builds need glibc.
+- An HMA license (activation) key.
+- Go 1.27 or later, to build it.
+- Access to GitHub on the first start, to download sing-box (or see `--sing-box` below).
+
+## Install from source
+
+```bash
+git clone https://github.com/lang315/proxy-farm
+cd proxy-farm/cli
+go build -o pfarm ./cmd/pfarm
+sudo install pfarm /usr/local/bin/
+```
+
+To build on your own computer for a server:
+`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o pfarm ./cmd/pfarm`.
+
+## Start and sign in
+
+`pfarm serve` is the process that holds the Ports. It runs in the foreground and logs
+to standard error. Every other command talks to it, so run them in a second shell, as
+the same user.
+
+```bash
+pfarm serve
+```
+
+The first start downloads sing-box 1.14.2 from its official GitHub release, checks it
+against a checksum built into `pfarm`, and keeps it in the state directory. Without
+access to GitHub, use a copy you already have (1.14.2, with gVisor, WireGuard and
+OpenVPN): `pfarm serve --sing-box /path/to/sing-box`.
+
+```bash
+pfarm login                       # asks for the license key without showing it
+pfarm login < /path/to/key-file   # or reads it from standard input
+```
+
+The key is never a command argument, so it stays out of your shell history and the
+process list.
+
+**Each installation uses one Device slot of your HMA license.** An installation is a
+state directory: signing in again with the same one reuses its Device, but **if you
+delete the state directory, the next sign-in uses another slot**. `pfarm` cannot
+release a slot.
+
+You sign in once. `pfarm serve` then renews the sign-in by itself, also after a restart:
+the token about twice a day, and the Device password when it is 7 days old and every Port
+is off, or when Servers refuse it. If you remove the Device from your HMA license, `pfarm`
+registers again and its Ports reconnect.
+
+If HMA refuses to renew the sign-in, for example because the subscription has ended,
+`pfarm ls` says so. Ports that are online stay online as long as HMA lets them. `pfarm`
+itself asks again only every 6 hours; `pfarm start all` tries at once, and so does
+`pfarm login` once you have a valid license.
+
+## Add Ports
+
+```bash
+pfarm locations us             # by country code, or the start of a country or city name
+pfarm add us-ny-new-york       # one Port
+pfarm add us-ny-new-york -n 3  # three more, each on its own Server
+pfarm ls                       # state, Location, exit IP, next attempt, last error
+pfarm export                   # socks5://pfarm:PASSWORD@127.0.0.1:31001
+```
+
+Port numbers start at 31001, skip numbers that are in use, and stay with their Port.
+At most 12 Ports can be switched on; change that with `pfarm serve --max-ports <n>`.
+`add` waits until each Port is online or has failed once, and exits with code 1 if fewer
+are online than you asked for.
+
+Use a Port as SOCKS5 or HTTP. With curl, write `socks5h://`, so that host names are
+looked up through the tunnel and not on your own network:
+
+```bash
+curl -x socks5h://pfarm:PASSWORD@127.0.0.1:31001 https://api.ipify.org
+curl -x http://pfarm:PASSWORD@127.0.0.1:31001 https://api.ipify.org
+```
+
+A Port that fails or loses its connection lets no traffic through and reconnects by
+itself: after about 30 seconds, then 1, 2, 4 minutes and so on, up to 30 minutes.
+`pfarm ls` shows it as `retrying`, with the reason and the next attempt. To try at once,
+run `pfarm start <port number>`. `rate-limited` means that the Port waits because too many
+connection attempts in a short time could get your HMA account suspended: after a quiet
+minute 6 attempts are free, and one more every 10 seconds, so up to 11 in the first minute
+and 6 a minute after that, for all Ports together.
+
+It first tries the same Server, so that the exit IP stays the same. It moves to another
+Server of the same Location, never to another Location, when its own
+
+- does not answer: two attempts in a row, or one if the Port was never online on it. That
+  Server is left out for 2 hours. This counts only while another Port is online, which
+  shows that your network works, or if no other Port is trying to connect.
+- refuses the credentials. That Server is left out for 7 days, or until `pfarm` gets new
+  credentials. If the Device password may be the reason, `pfarm` gets a new one first, at
+  most every 6 hours, and does not hold it against the Server.
+- gives it the exit IP that another Port already has.
+
+When several Ports lose their connection within 15 seconds, the network is the likely
+cause, so they all stay where they are until 2 minutes have passed without another
+failure. While no Port is online they also stay, however long the outage lasts, and come
+back with the same exit IPs. The price: if all your Ports are down because their Servers
+really are dead, each keeps trying its own Server until one Port is online or you run
+`pfarm rotate <port number>`. A single Port has nothing to compare with, so a long network
+outage can move it.
+
+If no other Server is free, a Port whose Server does not answer keeps trying it. If every
+free Server refuses the credentials, `ls` shows the Port as `failed`: it makes no attempts,
+but looks for a usable Server at least every 30 minutes. While a Port is on, `pfarm` asks
+HMA every 10 minutes for new Servers in its Location.
+
+```bash
+pfarm stop 31001    # switch off; the Port keeps its number
+pfarm start 31001   # switch on again
+pfarm rm 31001      # remove
+pfarm stop all      # start, stop and rm accept "all"
+```
+
+`ls`, `locations`, `add`, `start`, `export` and `rotate` take `--json`. `start --json`
+prints a list of Ports and `add --json` prints `{"ports": [...]}`. A Port that is not
+online has a `problem`, and `short` says why `add` added fewer than you asked for. The exit
+code and the messages on standard error stay the same.
+
+## Restarts
+
+Stopping `pfarm serve` stops every Port but switches none off. The next `serve`, also
+after a reboot or a crash, starts the Ports that were on again, with the same Port
+number and, unless a Port has to move, the same Server, and leaves the others stopped.
+They start a few seconds apart and count against the same limit on connection attempts as
+before the restart, so with many Ports, or after many restarts, some stay `queued` or
+`rate-limited` for a while.
+
+A Port that cannot start says why in `pfarm ls`. If another program has its number, it
+keeps retrying and comes back once the number is free. It is `failed` and waits for
+`pfarm start` if you are signed out or if `--max-ports` is now lower than the number of
+Ports that are on (the lowest numbers start).
+
+If `serve` was killed, its sing-box processes may still run; the next `serve` stops
+them. It only ever stops a process that it has on record with the same process id,
+executable and start time. A second Ctrl-C (or SIGTERM) while `serve` is stopping kills
+sing-box at once. Closing the terminal stops `serve` too, unless you started it with `nohup`.
+
+## Change IP, also from cron
+
+```bash
+pfarm rotate 31001
+```
+
+`rotate` moves a Port to another Server of the same Location, going round all of them in
+turn. It returns once the new exit IP is confirmed and prints the old and the new one;
+`--json` prints them as `oldExitIp` and `exitIp`. The Port keeps its number. It takes one
+Port at a time, not `all`, and the Port must be switched on.
+
+If there is no other free Server, `pfarm` asks HMA for new ones once. If there is still
+none, or if HMA has refused to renew the sign-in and still does, the Port keeps its
+connection and the command fails. The command also exits with
+code 1, saying why, if the Port does not come up on its new Server (it then keeps
+retrying by itself and may move on; see `pfarm ls`), or if the new exit IP is the old one
+or either of them could not be looked up. A rotation counts against the same limit on
+connection attempts as everything else; while it waits for that, it says so. The old
+connection is dropped before that wait, so if you rotate several Ports from cron, spread
+their times over different minutes.
+
+To change the IP every 30 minutes, add this with `crontab -e`, as the user that runs
+`pfarm serve`:
+
+```cron
+*/30 * * * * /usr/local/bin/pfarm rotate 31001 >> "$HOME/pfarm-rotate.log" 2>&1
+```
+
+Cron has almost no environment: if you set `PFARM_STATE_DIR` or `XDG_STATE_HOME` for
+`serve`, set it in the crontab too.
+
+## Use the proxies from other machines
+
+By default the Ports listen on `127.0.0.1`: only this machine can use them.
+
+**SOCKS5 and HTTP proxies send the proxy password in clear text.** Anyone on the path
+can read it. The safest way to use a remote server is an SSH tunnel, which needs no
+change to `pfarm`. On your own computer:
+
+```bash
+ssh -N -L 31001:127.0.0.1:31001 user@your-server
+```
+
+Then use `127.0.0.1:31001` there.
+
+To open the Ports to other machines instead:
+
+```bash
+pfarm serve --listen 0.0.0.0
+```
+
+Only `127.0.0.1` and `0.0.0.0` (every IPv4 address of the machine) are accepted. The
+proxy password is always required and cannot be turned off. **Limit who can reach the
+Ports with a firewall rule**, for example with ufw, if it is on and denies incoming
+connections by default:
+
+```bash
+sudo ufw allow from 203.0.113.10 to any port 31001:31012 proto tcp
+```
+
+On macOS, the firewall may block incoming connections until you allow sing-box.
+
+With `--listen 0.0.0.0`, `pfarm export` prints the first address of a network
+interface. Behind NAT, or with several networks, that may not be the one your other
+machines use; name it yourself:
+
+```bash
+pfarm export --host proxy.example.com
+```
+
+The commands themselves (a Unix socket in the state directory) and sing-box's control
+API stay local whatever you choose.
+
+## Where your data is
+
+| System | State directory |
+|---|---|
+| Linux | `~/.local/state/pfarm/`, or `$XDG_STATE_HOME/pfarm/` |
+| macOS | `~/Library/Application Support/pfarm/` |
+
+`PFARM_STATE_DIR` chooses another one. It holds your Ports, the Servers they can use and your Device
+(`state.json`), your secrets (`secrets.json`), the sing-box processes that are running
+(`processes.json`), the Location list and sing-box.
+
+**The secrets are not encrypted.** `secrets.json` holds your license key, the Device
+password, a sign-in token and the proxy password, protected only by file permissions
+(`0600`). Root, anyone who can act as your user, and anyone with a backup or disk image
+that includes it can read them.
+
+`pfarm logout` stops all Ports and deletes `secrets.json`. It keeps the list of Ports
+and the Device identity, so that the next `login` reuses the same slot; the proxy
+password is new after that.
+
+[PRIVACY.md](../PRIVACY.md#pfarm-command-line) lists every service `pfarm` contacts.
+
+## Run it as a service
+
+These are examples to adapt.
+
+**Linux (systemd)**, in `~/.config/systemd/user/pfarm.service`:
+
+```ini
+[Service]
+ExecStart=/usr/local/bin/pfarm serve
+# The Ports come back after each restart; systemctl stop still stops it.
+Restart=always
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user enable --now pfarm
+sudo loginctl enable-linger "$USER"   # keep it running after you log out
+journalctl --user -u pfarm            # its log
+```
+
+**macOS (launchd)**, in `~/Library/LaunchAgents/pfarm.plist`, with your own user name
+in the path:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>pfarm</string>
+  <key>ProgramArguments</key>
+  <array><string>/usr/local/bin/pfarm</string><string>serve</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/Users/YOU/Library/Logs/pfarm.log</string>
+</dict>
+</plist>
+```
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/pfarm.plist
+```
+
+`KeepAlive` starts `serve` again whenever it ends; to stop it, use
+`launchctl bootout gui/$(id -u)/pfarm`.
+
+`pfarm help` lists every command and option.

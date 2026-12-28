@@ -1,6 +1,7 @@
 # Privacy policy
 
-Last updated: 2026-10-24. Applies to the Proxy Farm desktop app (macOS and Windows).
+Last updated: 2026-12-27. Applies to the Proxy Farm desktop app (macOS and Windows); the
+`pfarm` command-line program is covered in [its own section](#pfarm-command-line).
 
 ## Summary
 
@@ -121,6 +122,60 @@ Access.
 Your VPN provider, HMA/Avast (NLOK), GitHub, Google, Cloudflare, ipify, ifconfig.co and
 ipinfo.io have their own privacy policies, which apply to the connections above. Proxy Farm
 does not share any data with them beyond what those connections carry.
+
+## pfarm (command line)
+
+`pfarm` is a separate program for Linux and macOS. It shares no data with the desktop app
+and collects nothing either.
+
+**What stays on your computer.** Files are in its state directory, readable only by your
+user: `~/.local/state/pfarm/` on Linux (or under `$XDG_STATE_HOME`),
+`~/Library/Application Support/pfarm/` on macOS, or `PFARM_STATE_DIR`.
+
+| File | Contents |
+|---|---|
+| `state.json` | A random fingerprint that identifies this installation to HMA, and, while signed in, the registered Device: tenant, container and device ids, the OpenVPN CA certificate, when the credentials were fetched and, if HMA refused to renew the sign-in, why and when to try again. Also your Ports (Port number, Location, Server, whether the Port was ever online on it, on or off), the known Servers of each Location you have used, with when each was last listed, last worked and refused the credentials, and how many recent connection attempts count towards the limit. |
+| `locations.json` | HMA's public location list and when it was fetched. |
+| `secrets.json` | Your HMA license key, the Device password, the token-renewal (refresh) token and the random password of your proxies. |
+| `processes.json` | The process id, executable path and start time of each running sing-box, so that a crash does not leave them behind. |
+| `sing-box/` | The downloaded sing-box program. |
+| `lock`, `pfarm.sock` | Hold no data: they keep a second `pfarm serve` out and connect the other commands to the running one. |
+
+**Secrets are not encrypted.** `secrets.json` is protected only by its file permissions
+(`0600`). Root, anyone who can act as your user, and anyone holding a backup or disk image
+that includes it can read it. Keys, passwords, tokens and Device ids are redacted from
+`pfarm`'s logs and error messages. sing-box configs hold these secrets too; they are passed to
+sing-box on standard input and never written to disk. sing-box's own log, which names the
+sites you visit, is not stored or shown, except for the line that explains a fatal error.
+`pfarm export` prints the proxy password to your terminal, as part of each proxy URL.
+
+**Network connections.**
+
+| Destination | When | Why | What it sees |
+|---|---|---|---|
+| `https://my-win.avast.com/v1/query/get-exact-application-licenses` | On `pfarm login` | Look up the subscription behind your license key | Your real IP, the license key and the fingerprint |
+| `https://api.se-platform.com/aladdin/v1/authorization/associate-license` | On `pfarm login`, and when HMA refuses the renewal below | Register this installation as its own HMA Device, or get new tokens for it | Your real IP, the license key and the fingerprint |
+| `https://api.se-platform.com/elysium/v1/renew` | Before a `credentials` or `discover` call (below), when `pfarm serve` has no valid access token: about twice a day while a Port is on, after a restart, and when HMA rejects the token. After HMA refused to renew the sign-in, also on `pfarm rotate` and `pfarm start` | Renew the sign-in | Your real IP, the Device id and its refresh token |
+| `https://api.se-platform.com/passage/v6/devices/…/credentials` | On `pfarm login`; when the credentials are 7 days old and no Port is on; when VPN Servers refuse them, at most every 6 hours, or every 10 minutes while HMA does not answer; when HMA has registered a new Device; when the answer to an earlier call got lost; and on `pfarm rotate` and `pfarm start` after HMA refused this call | Fetch the Device's VPN password and CA certificate | Your real IP, the Device id and its access token |
+| `https://api.se-platform.com/discovery/v12/geos` | On `pfarm locations` and `pfarm add`, when the stored list is more than 12 hours old or missing; no key or token is sent | Fetch HMA's public location list | Your real IP |
+| `https://api.se-platform.com/discovery/v9/discover` | On `pfarm add`, for the chosen Location only; on `pfarm start`, for a Port that needs another Server; on `pfarm rotate`, when no other Server is free; and every 10 minutes for each Location in which a Port is switched on, less often while HMA does not answer or refuses the sign-in | Get the Location's current Servers | Your real IP, the Device's access token and the Location |
+| HMA's VPN Servers | When a Port starts, while it is online, and when it reconnects after a failure | Build the tunnel | Your real IP, the Device id and its password |
+| `https://api.ipify.org`, then `https://ifconfig.co/json`, then `https://ipinfo.io/json` | After each time a Port connects, and every 30 minutes while it is online, in this order until one answers | Learn the Port's Exit IP | The Exit IP, not yours: the request goes through the tunnel |
+| `https://www.gstatic.com/generate_204` (Google) | Every 30 seconds while a Port is online, and after it connects when none of the Exit IP services answered | Check that the tunnel works | The Exit IP, not yours |
+| `https://1.1.1.1` (Cloudflare DNS over HTTPS) | While a Port is used, and for the two rows above | Resolve the names requested through the proxy | The Exit IP, not yours, and those names |
+| `https://github.com/SagerNet/sing-box/releases/download/v1.14.2/…`, which redirects to GitHub's download servers (`*.githubusercontent.com`) | On the first `pfarm serve`, and again only if the stored copy is gone or no longer matches its checksum. Never with `pfarm serve --sing-box <path>` | Download the official sing-box release, checked against a SHA-256 built into `pfarm` and kept in the state directory | Your real IP and the platform of the archive |
+
+**Incoming connections.** The proxies listen on `127.0.0.1` unless you start
+`pfarm serve --listen 0.0.0.0`; then other machines that can reach yours can use them with
+the proxy password, which SOCKS5/HTTP sends unencrypted.
+
+As the desktop app does, `pfarm` identifies itself to these services as the HMA Windows
+app.
+
+**Signing out and deleting.** `pfarm logout` stops all Ports, deletes `secrets.json` and the
+Device details, and keeps the list of Ports and the fingerprint so that signing in again reuses the same Device. To
+remove everything, stop `pfarm serve` and delete the state directory; the next login then
+uses another Device slot. Neither releases the slot at HMA.
 
 ## Changes and contact
 
