@@ -83,6 +83,12 @@ At most 12 Ports can be switched on; change that with `pfarm serve --max-ports <
 `add` waits until each Port is online or has failed once, and exits with code 1 if fewer
 are online than you asked for.
 
+**HMA names only a few Servers of a Location at a time**, often two, and sometimes others
+when it is asked again. Two Ports never share a Server, so if `add` finds no free one, use
+another Location or try again later. The `SERVERS` column of `pfarm locations` shows how many
+`pfarm` knows, and `?` where it has not asked HMA yet, which it does when you add a Port
+there. While a Port is on, it asks again every 10 minutes, so the number can grow.
+
 Use a Port as SOCKS5 or HTTP. With curl, write `socks5h://`, so that host names are
 looked up through the tunnel and not on your own network:
 
@@ -174,6 +180,18 @@ or either of them could not be looked up. A rotation counts against the same lim
 connection attempts as everything else; while it waits for that, it says so. The old
 connection is dropped before that wait, so if you rotate several Ports from cron, spread
 their times over different minutes.
+
+While `pfarm` knows two Servers of a Location, a single Port goes back and forth between two
+exit IPs. To go on elsewhere when no other Server is free:
+
+```bash
+pfarm rotate 31001 --same-country
+```
+
+The Port then moves to the next Location of the same country that has a free Server, and
+stays there; `ls` shows where it is. It never leaves the country. `pfarm` asks HMA about at
+most 3 other Locations each time, and if none has a free Server, the Port keeps its
+connection and the command fails.
 
 To change the IP every 30 minutes, add this with `crontab -e`, as the user that runs
 `pfarm serve`:

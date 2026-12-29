@@ -155,3 +155,64 @@ func TestRotateNoOtherServer(t *testing.T) {
 		t.Errorf("rotate = %q after %v", got, time.Since(start))
 	}
 }
+
+// With --same-country the Port leaves a Location that has no other free Server,
+// but not the country, and HMA is asked about few Locations.
+func TestRotateSameCountry(t *testing.T) {
+	t.Parallel()
+	f := newFarm(t)
+	const portland = "us-or-portland" // the last of the country in the list
+	ok(t, f, "add", portland)
+	ok(t, f, "add", ny)
+	number := strconv.Itoa(f.first)
+	discovered := func() (keys []string) {
+		for _, call := range f.hma.take() {
+			if call.path == discoverPath {
+				keys = append(keys, call.query)
+			}
+		}
+		return keys
+	}
+
+	discovered()
+	want := "Port " + number + " is online in " + ny + ", Exit IP 203.0.113.2 (was 198.51.100.1)\n"
+	if got := ok(t, f, "rotate", number, "--same-country"); got != want {
+		t.Errorf("rotate = %q, want %q", got, want)
+	}
+	if keys := discovered(); len(keys) != 2 {
+		t.Errorf("asked HMA about %q, want its own Location and the next one", keys)
+	}
+	if rows := f.ls(t); rows[0].Location != ny || rows[0].State != "online" || rows[1].ExitIP != "203.0.113.1" {
+		t.Errorf("ls = %+v", rows)
+	}
+	// A Location with free Servers is not left.
+	if got := ok(t, f, "rotate", "--same-country", number); !strings.Contains(got, "in "+ny+", Exit IP 203.0.113.3") {
+		t.Errorf("rotate = %q", got)
+	}
+	if got := ok(t, f, "locations", "york"); !strings.HasSuffix(strings.TrimSpace(got), " 4") {
+		t.Errorf("locations = %q, want 4 Servers", got)
+	}
+}
+
+func TestRotateSameCountryFull(t *testing.T) {
+	t.Parallel()
+	f := newFarm(t)
+	f.hma.mu.Lock()
+	f.hma.servers = map[string][]string{"US-OR-PORTLAND": {"198.51.100.1"}, "AU-2-SYDNEY": {"198.51.100.9"}}
+	f.hma.mu.Unlock()
+	ok(t, f, "add", "us-or-portland")
+	ok(t, f, "add", "au-2-sydney")
+	american, australian := strconv.Itoa(f.first), strconv.Itoa(f.first+1)
+	wantFailure(t, pfarm(t, f.dir, "rotate", american, "--same-country"),
+		"us-or-portland has no other free Server at the moment, nor has us-ny-new-york, nor has us-me-portland; Port "+american+" is left as it is")
+	wantFailure(t, pfarm(t, f.dir, "rotate", australian, "--same-country"), "is the only Location of its country; Port "+australian)
+	for i, row := range f.ls(t) {
+		if row.State != "online" || row.Location != []string{"us-or-portland", "au-2-sydney"}[i] {
+			t.Errorf("row = %+v", row)
+		}
+	}
+	if n := len(f.runs(t)); n != 2 {
+		t.Errorf("%d starts, want the connections left alone", n)
+	}
+	wantFailure(t, pfarm(t, f.dir, "rotate", american, "--same-country", "x"), "Usage")
+}

@@ -73,8 +73,8 @@ func TestLocationsListAndRequest(t *testing.T) {
 
 	table := pfarm(t, dir, "locations")
 	lines := strings.Split(strings.TrimSpace(table.stdout), "\n")
-	if table.code != 0 || len(lines) != 5 || strings.Join(strings.Fields(lines[0]), " ") != "NAME COUNTRY CITY" ||
-		strings.Join(strings.Fields(lines[2]), " ") != "us-ny-new-york United States (US) New York" {
+	if table.code != 0 || len(lines) != 5 || strings.Join(strings.Fields(lines[0]), " ") != "NAME COUNTRY CITY SERVERS" ||
+		strings.Join(strings.Fields(lines[2]), " ") != "us-ny-new-york United States (US) New York ?" {
 		t.Errorf("table = %+v", table)
 	}
 
