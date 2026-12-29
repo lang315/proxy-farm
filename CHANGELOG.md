@@ -9,9 +9,9 @@ desktop app follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `pfarm`, a new command-line program for Linux and macOS that runs HMA proxy ports without
-  the desktop app, for servers, SSH and scripts. It is separate from the app and shares no
-  data with it. See [its guide](cli/README.md).
+- `pfarm`, a new command-line program for Linux and macOS that runs HMA and NordVPN proxy
+  ports without the desktop app, for servers, SSH and scripts. It is separate from the app
+  and shares no data with it. See [its guide](cli/README.md).
 
 ## [0.5.0] — 2026-10-24
 

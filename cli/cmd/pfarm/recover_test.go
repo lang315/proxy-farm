@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -103,6 +104,54 @@ func TestRecoverAfterCrashAndStop(t *testing.T) {
 	check()
 }
 
+// The state directory of a signed-in version 1, as the released pfarm wrote it.
+func TestUpgradeFromVersion1(t *testing.T) {
+	t.Parallel()
+	f := &farm{fakePorts: newFakePorts(t), dir: stateDir(t), hma: newFakeHMA(t), first: 21000 + 50*int(portBlock.Add(1))}
+	f.env = []string{"PFARM_TEST_SPEED=20"}
+	state := `{"version":1,"fingerprint":"` + strings.Repeat("ab", 32) + `","device":{"tenant":"` + tenant + `","containerId":"` + licenseID + `","udid":"` + udid +
+		`","ca":"-----BEGIN CERTIFICATE-----\nMII\n-----END CERTIFICATE-----","credentialsAt":1798500000000},"ports":[{"number":` + strconv.Itoa(f.first) +
+		`,"location":"us-ny-new-york","locationKey":"US-NY-NEW-YORK","server":"203.0.113.2","proven":true,"on":true},{"number":` + strconv.Itoa(f.first+1) +
+		`,"location":"us-or-portland","locationKey":"US-OR-PORTLAND","server":"198.51.100.1","proven":false,"on":false}],` +
+		`"pools":{"US-NY-NEW-YORK":[{"ip":"203.0.113.1","seenAt":1798500000001},{"ip":"203.0.113.2","seenAt":1798500000001,"okAt":1798500000002}],"US-OR-PORTLAND":[{"ip":"198.51.100.1","seenAt":1798500000003}]},"attemptsFullAt":1798500060000}`
+	secrets := `{"version":1,"licenseKey":"` + licenseKey + `","devicePassword":"` + devicePassword + `","refreshToken":"` + refreshToken + `","proxyPassword":"PROXYPASSWORD"}`
+	if err := os.Mkdir(f.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"state.json": state, "secrets.json": secrets} {
+		if err := os.WriteFile(filepath.Join(f.dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.start(t)
+	rows := f.until(t, "online", func(rows []row) bool { return states(rows) == "online stopped" })
+	if rows[0].Port != f.first || rows[0].ExitIP != "203.0.113.2" || rows[1].Port != f.first+1 || rows[1].Location != "us-or-portland" {
+		t.Errorf("rows = %+v", rows)
+	}
+	if r := pfarm(t, f.dir, "export"); !strings.HasPrefix(r.stdout, "socks5://pfarm:PROXYPASSWORD@") {
+		t.Errorf("export = %+v", r)
+	}
+	if calls := f.hma.take(); len(calls) != 0 {
+		t.Errorf("the upgrade called HMA: %+v", calls)
+	}
+	f.serve.stop(t, syscall.SIGTERM)
+	was, is := map[string]any{}, readJSON(t, filepath.Join(f.dir, "state.json"))
+	if err := json.Unmarshal([]byte(state), &was); err != nil {
+		t.Fatal(err)
+	}
+	if is["version"] != 2.0 {
+		t.Errorf("version = %v", is["version"])
+	}
+	for _, key := range []string{"fingerprint", "device", "ports"} {
+		if !reflect.DeepEqual(is[key], was[key]) {
+			t.Errorf("%s = %v, want %v", key, is[key], was[key])
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(f.dir, "secrets.json")); err != nil || string(data) != secrets {
+		t.Errorf("secrets.json changed: %v", err)
+	}
+}
+
 func TestRecoveryStaysWithinBucket(t *testing.T) {
 	t.Parallel()
 	const refill, ports = time.Second, 4
@@ -146,6 +195,7 @@ func TestRecoverUnderLowerLimit(t *testing.T) {
 		t.Fatalf("add = %+v", r)
 	}
 	f.serve.stop(t, syscall.SIGTERM)
+	before := len(f.runs(t))
 	f.args = []string{"--max-ports", "1"}
 	f.start(t)
 	rows := f.until(t, "one online", func(rows []row) bool { return states(rows) == "online failed failed" })
@@ -161,8 +211,14 @@ func TestRecoverUnderLowerLimit(t *testing.T) {
 		t.Errorf("start all = %+v", r)
 	}
 	time.Sleep(2 * time.Second) // more than the first back-off
-	if got := states(f.ls(t)); got != "online failed failed" || len(f.runs(t)) != 4 {
-		t.Errorf("states = %s, %d starts: one that was held back was tried by itself", got, len(f.runs(t)))
+	if got := states(f.ls(t)); got != "online failed failed" {
+		t.Errorf("states = %s", got)
+	}
+	// Not the number of starts: on a busy machine the first may need a second try.
+	for _, r := range f.runs(t)[before:] {
+		if r.Port != f.first {
+			t.Errorf("Port %d was held back and tried by itself", r.Port)
+		}
 	}
 	// A free place can be taken by one of them.
 	if r := pfarm(t, f.dir, "stop", strconv.Itoa(f.first)); r.code != 0 {

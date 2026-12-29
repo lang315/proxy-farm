@@ -34,12 +34,14 @@ Commands:
                 exit code 1 if fewer than N are online; for the names see:
                 pfarm locations
   ls [--json]   show every Port; one that is not online keeps retrying, after 30 s
-                at first and up to 30 minutes later on
+                at first and up to 30 minutes later on, except with a NordLynx
+                key that has never worked: that one is stopped after 3 attempts
   start <port number>|all [--json]
                 switch Ports on again and wait; a Port keeps its number, and its
                 Server unless another Port has taken it or it does not work; one
-                that is retrying is tried now; exit code 1 if one of them is not
-                online afterwards
+                that is retrying is tried now; a NordLynx key that was stopped
+                gets one more attempt; exit code 1 if one of them is not online
+                afterwards
   stop <port number>|all
                 switch Ports off; they stay in the list
   rm <port number>|all
@@ -55,18 +57,26 @@ Commands:
                 with --listen 0.0.0.0 the first address of a network interface;
                 --host prints another one
   locations [--json] [filter]
-                list the Locations; filter by country code, or by the start of a
-                word of the country or city; SERVERS is how many pfarm knows
-                there, "?" before the first Port
-  login         sign in with an HMA license key, asked for or read from standard input
-  logout        stop all Ports and delete the license key and credentials
+                list the Locations of every Provider you are signed in to, those
+                of NordVPN named nordvpn:...; filter by country code, or by the
+                start of a word of the country or city; SERVERS is how many
+                there are, "?" for HMA before the first Port; (virtual) marks
+                Servers that stand in another country
+  login [hma|nordvpn]
+                sign in, to HMA if not named, with its license key, or to
+                NordVPN with an access token of your Nord Account or your
+                NordLynx private key; asked for or read from standard input
+  logout [hma|nordvpn]
+                stop the Ports of one Provider and delete its sign-in; without a
+                name, of the only one signed in to
   help          show this text
 
 Flags of serve:
   --sing-box <path>   use this sing-box 1.14.2 (with gVisor, WireGuard and
                       OpenVPN) instead of downloading the official release
                       into the state directory on first use
-  --max-ports <n>     how many Ports may be switched on; 12 if not given
+  --max-ports <n>     how many Ports may be switched on; 12 if not given; of
+                      NordVPN at most 6 in any case
   --listen <address>  where the proxies listen: 127.0.0.1 (the default, this
                       machine only) or 0.0.0.0 (other machines too; the proxy
                       password then travels unencrypted)
@@ -132,7 +142,7 @@ func run(args []string) error {
 		return errUsage
 	}
 	flags.Usage = func() {}
-	takesArgument := slices.Contains([]string{"locations", "add", "start", "stop", "rm", "rotate"}, command)
+	takesArgument := slices.Contains([]string{"locations", "add", "start", "stop", "rm", "rotate", "login", "logout"}, command)
 	err := flags.Parse(args[1:])
 	if err == nil && takesArgument && flags.NArg() > 0 {
 		// Flag parsing stops at the argument; flags may follow it too.
@@ -146,6 +156,10 @@ func run(args []string) error {
 		return errUsage
 	}
 	switch command {
+	case "login", "logout":
+		if !slices.Contains([]string{"", daemon.HMA, daemon.NordVPN}, argument) {
+			return errUsage // without the argument: it may be a key
+		}
 	case "serve":
 		if maxPorts < 1 {
 			return errUsage
@@ -179,9 +193,9 @@ func run(args []string) error {
 	case "serve":
 		return serve(dir, singbox.Source{Path: singboxPath, Release: release()}, listen, maxPorts)
 	case "login":
-		return login(dir)
+		return login(dir, argument)
 	case "logout":
-		return logout(dir)
+		return logout(dir, argument)
 	case "locations":
 		return locations(dir, argument, asJSON)
 	case "add":

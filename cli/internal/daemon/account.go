@@ -11,24 +11,39 @@ import (
 	"time"
 
 	"github.com/lang315/proxy-farm/cli/internal/hma"
+	"github.com/lang315/proxy-farm/cli/internal/nordvpn"
 	"github.com/lang315/proxy-farm/cli/internal/redact"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
-var errNotSignedIn = errors.New("not signed in; run: pfarm login")
+// notSignedIn says to which Provider, and how to change that. Each one is an
+// errNotSignedIn, which itself is for somebody who is signed in to none.
+type notSignedIn string
 
-// LoginRequest carries the license key to serve over the owner-only socket.
+func (e notSignedIn) Error() string      { return string(e) }
+func (notSignedIn) Is(target error) bool { return target == errNotSignedIn }
+
+var (
+	errNotSignedIn        error = notSignedIn("not signed in; run: pfarm login hma, or: pfarm login nordvpn")
+	errNotSignedInHMA     error = notSignedIn("not signed in to HMA; run: pfarm login hma")
+	errNotSignedInNordVPN error = notSignedIn("not signed in to NordVPN; run: pfarm login nordvpn")
+)
+
+// LoginRequest carries the license key, or for NordVPN the access token or
+// NordLynx key, to serve over the owner-only socket.
 type LoginRequest struct {
 	Key string `json:"key"`
 }
 
 type account struct {
-	dir string
-	hma *hma.Client
+	dir  string
+	hma  *hma.Client
+	nord *nordvpn.Client // set by Run
 
-	// turn makes login, logout and renewing the sign-in take turns; it is held while
-	// HMA answers. Take it before mu.
-	turn sync.Mutex
+	// turn makes login to HMA, logout of it and renewing the sign-in take turns; it
+	// is held while HMA answers. nordTurn does the same for NordVPN. Take either
+	// before mu, and never both: neither Provider waits for the other's service.
+	turn, nordTurn sync.Mutex
 
 	// mu guards everything in serve that changes: the fields below and the live
 	// Ports. It is never held while waiting for the network or a process. The
@@ -40,8 +55,13 @@ type account struct {
 	accessToken string // in memory only
 	tokenAt     time.Time
 
-	// renewed is called under mu when there are new credentials.
-	renewed func()
+	// renewed is called under mu when there are new credentials, and nordRenewed
+	// after each sign-in to NordVPN.
+	renewed, nordRenewed func()
+
+	// nordFlying counts the attempts under way with an unproven NordLynx key, by its
+	// ID; see nordkey.go.
+	nordFlying map[string]int
 }
 
 func openAccount(dir string, state store.State, hmaURL string) (*account, error) {
@@ -53,12 +73,12 @@ func openAccount(dir string, state store.State, hmaURL string) (*account, error)
 	if err != nil {
 		return nil, err
 	}
-	redact.Add(secrets.LicenseKey, secrets.DevicePassword, secrets.ProxyPassword)
+	redact.Add(secrets.LicenseKey, secrets.DevicePassword, secrets.ProxyPassword, secrets.NordLynxKey)
 	redact.AddToken(secrets.RefreshToken)
 	if d := state.Device; d != nil {
 		redact.Add(d.UDID, d.ContainerID)
 	}
-	return &account{dir: dir, hma: client, state: state, secrets: secrets, renewed: func() {}}, nil
+	return &account{dir: dir, hma: client, state: state, secrets: secrets, renewed: func() {}, nordRenewed: func() {}, nordFlying: map[string]int{}}, nil
 }
 
 func (a *account) snapshot() (store.State, store.Secrets) {
@@ -125,7 +145,9 @@ func (a *account) register(ctx context.Context, key string) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	secrets := store.Secrets{LicenseKey: key, DevicePassword: password, RefreshToken: r.RefreshToken, ProxyPassword: cmp.Or(a.secrets.ProxyPassword, rand.Text())}
+	secrets := a.secrets // with the other Provider's
+	secrets.LicenseKey, secrets.DevicePassword, secrets.RefreshToken = key, password, r.RefreshToken
+	secrets.ProxyPassword = cmp.Or(secrets.ProxyPassword, rand.Text())
 	redact.Add(secrets.ProxyPassword)
 	device := store.Device{Tenant: r.Tenant, ContainerID: r.ContainerID, UDID: r.DeviceUDID, CA: ca, CredentialsAt: time.Now().UnixMilli()}
 	if err := a.adopt(secrets, device); err != nil {

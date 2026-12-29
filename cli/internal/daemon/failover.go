@@ -10,10 +10,10 @@ import (
 	"log"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/lang315/proxy-farm/cli/internal/engine"
-	"github.com/lang315/proxy-farm/cli/internal/hma"
 	"github.com/lang315/proxy-farm/cli/internal/pool"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
@@ -27,6 +27,15 @@ const (
 
 var errSameExitIP = errors.New("the Exit IP is the same")
 
+// healthOf keeps the Providers apart: an Incident of one says nothing about the
+// other's Servers.
+func (p *ports) healthOf(v provider) *pool.Health {
+	if v == p.nordvpn {
+		return p.nordHealth
+	}
+	return p.health
+}
+
 // held says whether a switched-on Port other than number has the Server.
 func held(all []store.Port, server string, number int) bool {
 	return slices.ContainsFunc(all, func(o store.Port) bool { return o.On && o.Number != number && o.Server == server })
@@ -35,16 +44,16 @@ func held(all []store.Port, server string, number int) bool {
 // free returns the best usable Server of a Location that no switched-on Port
 // other than number has. It needs account.mu.
 func (p *ports) free(state store.State, key string, number int) (string, bool) {
-	now := time.Now()
+	now, health := time.Now(), p.healthOf(p.provider(key))
 	return pool.Best(state.Pools[key], now, func(ip string) bool {
-		return !held(state.Ports, ip, number) && !p.health.Dead(ip, now)
+		return !held(state.Ports, ip, number) && !health.Dead(ip, now)
 	})
 }
 
 // usable needs account.mu.
 func (p *ports) usable(state store.State, port store.Port) bool {
 	now := time.Now()
-	return !p.health.Dead(port.Server, now) && !pool.Refused(state.Pools[port.LocationKey], port.Server, now)
+	return !p.healthOf(p.provider(port.LocationKey)).Dead(port.Server, now) && !pool.Refused(state.Pools[port.LocationKey], port.Server, now)
 }
 
 // choose returns the Server for the next connection of a Port: its own while
@@ -56,7 +65,7 @@ func (p *ports) choose(state store.State, port store.Port) (string, error) {
 	now := time.Now()
 	known := state.Pools[port.LocationKey]
 	own := !held(state.Ports, port.Server, port.Number)
-	if own && (p.health.Incident(now) || p.usable(state, port)) {
+	if own && (p.healthOf(p.provider(port.LocationKey)).Incident(now) || p.usable(state, port)) {
 		return port.Server, nil
 	}
 	if server, ok := p.free(state, port.LocationKey, port.Number); ok {
@@ -121,10 +130,13 @@ func (p *ports) place(ctx context.Context, number int) (store.Port, error) {
 	if err := ctx.Err(); err != nil {
 		return port, err
 	}
+	if err := p.provider(port.LocationKey).held(); err != nil {
+		return port, err
+	}
 	// Without a new sign-in there is no new password, and the Servers refuse the
 	// one there is: do not bother them with it.
 	if l := p.live[number]; l != nil && l.refusals > 0 {
-		if err := p.account.denied(); err != nil {
+		if err := p.provider(port.LocationKey).denied(); err != nil {
 			return port, err
 		}
 	}
@@ -149,7 +161,7 @@ func (p *ports) connected(ctx context.Context, number int, l *live, exitIP strin
 		return err
 	}
 	l.online(exitIP)
-	p.health.Revive(p.port(number).Server)
+	p.healthOf(p.providerOf(number)).Revive(p.port(number).Server)
 	if err := p.change(number, func(port *store.Port, known []store.Server) []store.Server {
 		port.Proven = true
 		// The credentials are good, so those Servers do not want this Device.
@@ -181,32 +193,34 @@ func (p *ports) sameExitIP(number int, exitIP string) error {
 func (p *ports) judge(number int, l *live, err error) {
 	now := time.Now()
 	port, dropped := p.port(number), l.state == stateOnline
+	v := p.provider(port.LocationKey)
+	health := p.healthOf(v)
 	l.stuck = false
 	switch {
 	case errors.Is(err, errRefused):
-		// A refusal does not start an Incident: the network works if the Server can
-		// refuse.
-		if err := p.judgeRefusal(number, l, now); err != nil {
-			log.Printf("cannot save that a Server refused Port %d: %v", number, err)
-		}
+		// provider.refused has judged it. It does not start an Incident: the network
+		// works if the Server can refuse.
 	case errors.Is(err, errSameExitIP):
-		if !p.health.Incident(now) {
-			p.health.Bury(port.Server, now)
+		if !health.Incident(now) {
+			health.Bury(port.Server, now)
 		}
 	case errors.Is(err, errTimeout), errors.Is(err, errDropped), errors.Is(err, engine.ErrNoTraffic):
-		if p.health.Failed(number, now) {
-			log.Printf("Port %d failed together with others: no Port moves for now", number)
+		if health.Failed(number, now) {
+			log.Printf("Port %d failed together with others: no Port of their Provider moves for now", number)
 			// Nor does it count for the first Port to fail: during an outage the
 			// retries come in waves, and one Port could lead two of them.
-			for _, l := range p.live {
-				l.misses = 0
+			for other, l := range p.live {
+				if p.providerOf(other) == v {
+					l.misses = 0
+				}
 			}
 			return
 		}
 		if dropped {
 			return
 		}
-		// Only a Port that is online proves that the network works. In a long outage
+		// Only another Port of the Provider that is online proves that the network and
+		// the subscription work. In a long outage
 		// the retries drift too far apart for an Incident. A Port still shows online
 		// for up to 38 s after the network is gone, but a connection that is begun
 		// then takes longer to fail.
@@ -218,17 +232,28 @@ func (p *ports) judge(number int, l *live, err error) {
 			return
 		}
 		l.misses = 0
-		p.health.Bury(port.Server, now)
+		health.Bury(port.Server, now)
 	default:
 		l.stuck = true
 	}
 }
 
-// otherTrying says whether another Port would come online if the network works,
-// as far as is known. It needs account.mu.
+// otherOnline says whether another Port of the same Provider is online. It needs
+// account.mu.
+func (p *ports) otherOnline(number int) bool {
+	return p.otherIs(number, func(l *live) bool { return l.state == stateOnline && l.ctx.Err() == nil })
+}
+
+// otherTrying says whether another Port of the same Provider would come online if
+// the network works, as far as is known. It needs account.mu.
 func (p *ports) otherTrying(number int) bool {
+	return p.otherIs(number, func(l *live) bool { return l.running() && !l.stuck })
+}
+
+func (p *ports) otherIs(number int, so func(l *live) bool) bool {
+	own := p.providerOf(number)
 	for other, l := range p.live {
-		if other != number && l.running() && !l.stuck {
+		if other != number && so(l) && p.providerOf(other) == own {
 			return true
 		}
 	}
@@ -245,51 +270,44 @@ func (p *ports) outlook(number int, why string) (_ string, failed bool) {
 		return err.Error() + "; the Port goes on when there is one", true
 	case server != port.Server:
 		return why + "; another Server is next", false
-	case !p.health.Incident(time.Now()) && !p.usable(state, port):
+	case !p.healthOf(p.provider(port.LocationKey)).Incident(time.Now()) && !p.usable(state, port):
 		return why + "; no other usable Server is free, so the same one is next", false
 	}
 	return why, false
 }
 
-// discover asks HMA for the Servers of these Locations, one request for each,
-// and keeps the answers. It returns the errors by location_key.
+// discover asks the Providers for the Servers of these Locations and returns the
+// errors by location_key.
 func (p *ports) discover(ctx context.Context, keys []string) map[string]error {
 	failed := map[string]error{}
-	if len(keys) == 0 {
-		return failed
-	}
-	a := p.account
-	token, tenant, err := a.session(ctx, "")
-	renewed := false
-	for _, key := range keys {
-		if failed[key] = err; err != nil {
-			continue
-		}
-		var servers []string
-		servers, failed[key] = a.hma.Discover(ctx, tenant, token, key)
-		if errors.Is(failed[key], hma.ErrUnauthorized) && !renewed {
-			renewed = true
-			if token, tenant, err = a.session(ctx, token); err != nil {
-				failed[key] = err
-				continue
-			}
-			servers, failed[key] = a.hma.Discover(ctx, tenant, token, key)
-		}
-		if failed[key] == nil {
-			failed[key] = p.learn(key, servers)
+	for _, v := range p.providers() {
+		if own := p.keysOf(v, keys); len(own) > 0 {
+			maps.Copy(failed, v.discover(ctx, own))
 		}
 	}
 	return failed
 }
 
-func (p *ports) learn(key string, servers []string) error {
+func (p *ports) learn(key string, servers []string) error { return p.learnKeys(key, servers, nil) }
+
+// learnKeys is learn for Servers with public keys of their own, given by IP
+// address, also for Servers that are known already. Such a Server stays while any
+// Port has it, switched on or not: without its key the Port could not use it.
+func (p *ports) learnKeys(key string, servers []string, publicKeys map[string]string) error {
 	a := p.account
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	next := a.state
 	pools := map[string][]store.Server{}
 	maps.Copy(pools, next.Pools)
-	pools[key] = pool.Merge(pools[key], servers, func(ip string) bool { return held(next.Ports, ip, 0) }, time.Now())
+	merged := pool.Merge(pools[key], servers, func(ip string) bool {
+		return held(next.Ports, ip, 0) ||
+			publicKeys != nil && slices.ContainsFunc(next.Ports, func(o store.Port) bool { return o.Server == ip })
+	}, time.Now())
+	for i, s := range merged {
+		merged[i].PublicKey = cmp.Or(publicKeys[s.IP], s.PublicKey)
+	}
+	pools[key] = merged
 	next.Pools = pools
 	return a.save(next)
 }
@@ -297,8 +315,17 @@ func (p *ports) learn(key string, servers []string) error {
 // rediscover asks again every 10 minutes for the Locations of the Ports that
 // run, and for no others. After a failure it waits twice as long each time, up
 // to 2 hours, so that an outage is not hammered, and longer after a refused
-// sign-in. It also replaces old credentials.
+// sign-in. It also replaces old credentials. The Providers do not wait for each
+// other.
 func (p *ports) rediscover(ask func(ctx context.Context, keys []string) map[string]error) {
+	var wg sync.WaitGroup
+	for _, v := range p.providers() {
+		wg.Go(func() { p.rediscoverOf(v, ask) })
+	}
+	wg.Wait()
+}
+
+func (p *ports) rediscoverOf(v provider, ask func(ctx context.Context, keys []string) map[string]error) {
 	every := discoverEvery / p.speed
 	for wait := every; ; {
 		select {
@@ -307,11 +334,11 @@ func (p *ports) rediscover(ask func(ctx context.Context, keys []string) map[stri
 			return
 		}
 		wait = every * min(2*wait/every, 12)
-		p.refetchOld(p.ctx)
-		keys := p.locationsInUse()
+		v.upkeep(p.ctx)
+		keys := p.locationsInUse(v)
 		var problem error
 		if len(keys) > 0 {
-			p.set(func() { problem = p.account.denied() })
+			p.set(func() { problem = v.denied() })
 		}
 		if problem == nil {
 			for _, err := range ask(p.ctx, keys) {
@@ -326,11 +353,11 @@ func (p *ports) rediscover(ask func(ctx context.Context, keys []string) map[stri
 	}
 }
 
-func (p *ports) locationsInUse() (keys []string) {
+func (p *ports) locationsInUse(v provider) (keys []string) {
 	p.account.mu.Lock()
 	defer p.account.mu.Unlock()
 	for _, port := range p.account.state.Ports {
-		if port.On && p.live[port.Number].running() && !slices.Contains(keys, port.LocationKey) {
+		if port.On && p.provider(port.LocationKey) == v && p.live[port.Number].running() && !slices.Contains(keys, port.LocationKey) {
 			keys = append(keys, port.LocationKey)
 		}
 	}

@@ -6,11 +6,13 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"os"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +38,18 @@ func testConfig(t *testing.T) Config {
 		Listen: "127.0.0.1", Port: 31001, ProxyUser: "pfarm", ProxyPassword: "proxy-password",
 		ControlPort: 40001, ControlSecret: "control-secret",
 	}
+}
+
+func nordConfig() Config {
+	return Config{
+		Server: "203.0.113.7", PrivateKey: testKey("a"), PublicKey: testKey("b"),
+		Listen: "127.0.0.1", Port: 31001, ProxyUser: "pfarm", ProxyPassword: "proxy-password",
+		ControlPort: 40001, ControlSecret: "control-secret",
+	}
+}
+
+func testKey(b string) string {
+	return base64.StdEncoding.EncodeToString([]byte(strings.Repeat(b, 32)))
 }
 
 func TestRenderedConfigPassesCheck(t *testing.T) {
@@ -143,6 +157,117 @@ func TestCheckRejects(t *testing.T) {
 	}
 }
 
+// The endpoint of the desktop app (nordvpn/index.ts, render-config.ts).
+func TestNordLynxEndpoint(t *testing.T) {
+	data := nordConfig().Render()
+	if err := check(data); err != nil {
+		t.Error(err)
+	}
+	var cfg object
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(cfg["endpoints"])
+	want := `[{"address":["10.5.0.2/32"],"mtu":1280,"peers":[{"address":"203.0.113.7","allowed_ips":["0.0.0.0/0"],"persistent_keepalive_interval":25,"port":51820,"public_key":"` +
+		testKey("b") + `"}],"private_key":"` + testKey("a") + `","system":false,"tag":"ep","type":"wireguard"}]`
+	if string(got) != want {
+		t.Errorf("endpoints = %s", got)
+	}
+	// The rest is the same for both kinds of tunnel.
+	var other object
+	if err := json.Unmarshal(testConfig(t).Render(), &other); err != nil {
+		t.Fatal(err)
+	}
+	delete(cfg, "endpoints")
+	delete(other, "endpoints")
+	if !reflect.DeepEqual(cfg, other) {
+		t.Errorf("config = %v, want %v", cfg, other)
+	}
+}
+
+func TestCheckRejectsWireGuard(t *testing.T) {
+	good := nordConfig().Render()
+	short := base64.StdEncoding.EncodeToString(make([]byte, 31))
+	set := func(key string, value any) func(e, peer object) { return func(e, _ object) { e[key] = value } }
+	peer := func(key string, value any) func(e, peer object) { return func(_, p object) { p[key] = value } }
+	for name, spoil := range map[string]func(e, peer object){
+		"type":                  set("type", "tailscale"),
+		"OpenVPN's type":        set("type", "openvpn-client"),
+		"tag":                   set("tag", "other"),
+		"system":                set("system", true),
+		"no system":             func(e, _ object) { delete(e, "system") },
+		"interface name":        set("name", "wg0"),
+		"listen port":           set("listen_port", 51820),
+		"detour":                set("detour", "direct"),
+		"workers":               set("workers", 2),
+		"UDP timeout":           set("udp_timeout", "5m"),
+		"network interface":     set("bind_interface", "en0"),
+		"routing mark":          set("routing_mark", 1),
+		"key from a file":       set("private_key_path", "/key"),
+		"no key":                func(e, _ object) { delete(e, "private_key") },
+		"empty key":             set("private_key", ""),
+		"short key":             set("private_key", short),
+		"key in hex":            set("private_key", strings.Repeat("ab", 32)),
+		"key as a list":         set("private_key", []string{testKey("a")}),
+		"MTU":                   set("mtu", 1420),
+		"no MTU":                func(e, _ object) { delete(e, "mtu") },
+		"other address":         set("address", []string{"10.5.0.3/32"}),
+		"wide address":          set("address", []string{"10.5.0.2/16"}),
+		"IPv6 address":          set("address", []string{"10.5.0.2/32", "fd00::2/128"}),
+		"address as text":       set("address", "10.5.0.2/32"),
+		"no address":            set("address", []string{}),
+		"no peers":              func(e, _ object) { delete(e, "peers") },
+		"empty peers":           set("peers", []any{}),
+		"peer is no object":     set("peers", []any{"203.0.113.7"}),
+		"two peers":             func(e, p object) { e["peers"] = []any{p, p} },
+		"Server by name":        peer("address", "vn53.nordvpn.com"),
+		"Server on IPv6":        peer("address", "2001:db8::1"),
+		"no Server":             func(_, p object) { delete(p, "address") },
+		"port":                  peer("port", 443),
+		"no port":               func(_, p object) { delete(p, "port") },
+		"no public key":         func(_, p object) { delete(p, "public_key") },
+		"short public key":      peer("public_key", short),
+		"pre-shared key":        peer("pre_shared_key", testKey("c")),
+		"pre-shared key's file": peer("pre_shared_key_path", "/psk"),
+		"reserved":              peer("reserved", []int{1, 2, 3}),
+		"allowed IPv6":          peer("allowed_ips", []string{"0.0.0.0/0", "::/0"}),
+		"fewer allowed":         peer("allowed_ips", []string{"10.0.0.0/8"}),
+		"none allowed":          peer("allowed_ips", []string{}),
+		"keepalive":             peer("persistent_keepalive_interval", 1),
+		"no keepalive":          func(_, p object) { delete(p, "persistent_keepalive_interval") },
+	} {
+		var cfg object
+		if err := json.Unmarshal(good, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		e := cfg["endpoints"].([]any)[0].(object)
+		spoil(e, e["peers"].([]any)[0].(object))
+		data, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = check(data)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		if strings.Contains(err.Error(), testKey("a")) || strings.Contains(err.Error(), short) {
+			t.Errorf("%s: the error holds a key: %v", name, err)
+		}
+		if p, err := Start("/nonexistent/sing-box", data, nil); p != nil || err == nil || !strings.Contains(err.Error(), "unsafe") {
+			t.Errorf("%s: Start = %v, %v", name, p, err)
+		}
+	}
+	// Both kinds at once.
+	var cfg, other object
+	json.Unmarshal(good, &cfg)
+	json.Unmarshal(testConfig(t).Render(), &other)
+	cfg["endpoints"] = append(cfg["endpoints"].([]any), other["endpoints"].([]any)...)
+	if data, _ := json.Marshal(cfg); check(data) == nil {
+		t.Error("two endpoints: accepted")
+	}
+}
+
 func control(c object) object { return c["experimental"].(object)["clash_api"].(object) }
 
 // Only `check`: it opens no connection.
@@ -161,6 +286,13 @@ func TestRealSingboxAcceptsConfig(t *testing.T) {
 	config := testConfig(t).Render()
 	if out, err := run(config); err != nil {
 		t.Errorf("sing-box check: %v\n%s", err, out)
+	}
+	nord := nordConfig().Render()
+	if out, err := run(nord); err != nil {
+		t.Errorf("sing-box check of NordLynx: %v\n%s", err, out)
+	}
+	if out, err := run(bytes.Replace(nord, []byte(`"allowed_ips"`), []byte(`"allowed_ip"`), 1)); err == nil {
+		t.Errorf("sing-box accepted a misspelt option of NordLynx\n%s", out)
 	}
 	// It does look inside the endpoint.
 	if out, err := run(bytes.Replace(config, []byte(`"route_no_pull"`), []byte(`"route_no_pul"`), 1)); err == nil {

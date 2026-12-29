@@ -1,6 +1,6 @@
 package daemon
 
-// When the Ports need new credentials. The Device password goes stale after about
+// When HMA's Ports need new credentials. The Device password goes stale after about
 // 7 days, and a Server refuses a stale one just like a Device it does not want.
 
 import (
@@ -24,7 +24,7 @@ func (p *ports) credentials(l *live) (device store.Device, secrets store.Secrets
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.signedIn() {
-		return device, secrets, errNotSignedIn
+		return device, secrets, errNotSignedInHMA
 	}
 	l.credentialsAt = a.state.Device.CredentialsAt
 	return *a.state.Device, a.secrets, nil
@@ -54,14 +54,15 @@ func (p *ports) refetch(ctx context.Context, needed func() bool) {
 	}
 }
 
-// refetchOld replaces credentials that are 7 days old while no Port is switched
-// on, or that may belong to another Device.
+// refetchOld replaces credentials that are 7 days old while none of HMA's
+// Ports is switched on, or that may belong to another Device.
 func (p *ports) refetchOld(ctx context.Context) {
 	p.refetch(ctx, func() bool {
 		state := p.account.state
 		d := state.Device
+		on := slices.ContainsFunc(state.Ports, func(o store.Port) bool { return o.On && p.provider(o.LocationKey) == p.hma })
 		return d != nil && p.account.secrets.LicenseKey != "" && !paused(d) &&
-			(d.CredentialsAt == 0 || !recent(d.CredentialsAt, credentialsFor) && switchedOn(state.Ports) == 0)
+			(d.CredentialsAt == 0 || !recent(d.CredentialsAt, credentialsFor) && !on)
 	})
 }
 
@@ -69,8 +70,8 @@ func (p *ports) refetchOld(ctx context.Context) {
 // Port, and gets a new one if so. again means that there are new credentials since
 // that connection, so the next one need not wait: that happens once for each new
 // password. Otherwise it returns err with what came of it.
-func (p *ports) refused(ctx context.Context, number int, l *live, err error) (_ error, again bool) {
-	suspect := false
+func (h hmaProvider) refused(ctx context.Context, number int, l *live, err error) (_ error, again bool) {
+	p, suspect := h.ports, false
 	p.set(func() {
 		d := p.account.state.Device
 		if ctx.Err() != nil || d == nil || l.state == stateOnline {
@@ -98,27 +99,26 @@ func (p *ports) refused(ctx context.Context, number int, l *live, err error) (_ 
 			if again = l.state != stateOnline && ctx.Err() == nil; again {
 				l.state = stateQueued
 			}
-		} else if denied := p.account.denied(); denied != nil && l.refusals > 0 {
+		} else if denied := h.denied(); denied != nil && l.refusals > 0 {
 			err = denied
+			return
+		}
+		if !again && ctx.Err() == nil {
+			if err := p.judgeRefusal(number, l, time.Now()); err != nil {
+				log.Printf("cannot save that a Server refused Port %d: %v", number, err)
+			}
 		}
 	})
 	return err, again
 }
 
-// otherOnline needs account.mu.
-func (p *ports) otherOnline(number int) bool {
-	for other, l := range p.live {
-		if other != number && l.state == stateOnline && l.ctx.Err() == nil {
-			return true
-		}
-	}
-	return false
-}
-
 // renewed lets the Ports that were refused try the new credentials, through the
 // start queue like any other. It needs account.mu.
 func (p *ports) renewed() {
-	for _, l := range p.live {
+	for number, l := range p.live {
+		if p.providerOf(number) != p.hma {
+			continue
+		}
 		for _, server := range l.refusedBy {
 			p.health.Revive(server)
 		}
@@ -129,7 +129,7 @@ func (p *ports) renewed() {
 	}
 }
 
-// judgeRefusal is the part of judge for a refusal. It needs account.mu.
+// judgeRefusal decides what a refusal says about the Server. It needs account.mu.
 func (p *ports) judgeRefusal(number int, l *live, now time.Time) error {
 	d := p.account.state.Device
 	switch {

@@ -25,7 +25,7 @@ func release() singbox.Release {
 }
 
 // options points serve at the fakes. Without a URL they are out of reach: a test
-// never contacts HMA or a public service. The Exit IP service has a name that
+// never contacts HMA, NordVPN or a public service. The Exit IP service has a name that
 // only the fake sing-box can resolve, so a lookup beside the proxy fails.
 func options() daemon.Options {
 	number := func(name string) int {
@@ -35,6 +35,7 @@ func options() daemon.Options {
 	exitIP := cmp.Or(os.Getenv("PFARM_TEST_EXIT_IP_URL"), "http://exit-ip.invalid")
 	return daemon.Options{
 		HMAURL:         cmp.Or(os.Getenv("PFARM_TEST_HMA_URL"), "http://127.0.0.1:1"),
+		NordVPNURL:     cmp.Or(os.Getenv("PFARM_TEST_NORDVPN_URL"), "http://127.0.0.1:1"),
 		ExitIPServices: []string{exitIP + "/first", exitIP + "/second", exitIP + "/third"},
 		FirstPort:      number("PFARM_TEST_FIRST_PORT"),
 		Speed:          number("PFARM_TEST_SPEED"),

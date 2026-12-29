@@ -343,7 +343,7 @@ func TestRedaction(t *testing.T) {
 func TestLoginTakesNoArgument(t *testing.T) {
 	t.Parallel()
 	dir := stateDir(t)
-	for _, args := range [][]string{{"login", licenseKey}, {"login", "--key", licenseKey}, {"logout", "x"}} {
+	for _, args := range [][]string{{"login", licenseKey}, {"login", "--key", licenseKey}, {"login", "nordvpn", nordToken}, {"logout", "x"}} {
 		if r := pfarm(t, dir, args...); r.code != 2 || strings.Contains(r.stderr, licenseKey) {
 			t.Errorf("pfarm %v = %+v", args, r)
 		}

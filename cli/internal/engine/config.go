@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,10 +22,12 @@ const (
 
 // Config is what differs between Ports.
 type Config struct {
-	// The HMA Server and the Device's credentials for it.
-	Server             string
-	Username, Password string
-	CA                 string // PEM
+	// The tunnel, which the Provider fills in: a Server, and what it takes to
+	// connect to it with OpenVPN or, if there is a PrivateKey, with NordLynx.
+	Server                string
+	Username, Password    string
+	CA                    string // PEM
+	PrivateKey, PublicKey string // the second one is the Server's
 
 	Listen                   string
 	Port                     int
@@ -36,14 +39,67 @@ type Config struct {
 
 type object = map[string]any
 
-// Render returns the sing-box config. It holds secrets: never store or log it.
-func (c Config) Render() []byte {
+// WireGuard says whether the tunnel is one, whose log tells nothing about it.
+func (c Config) WireGuard() bool { return c.PrivateKey != "" }
+
+// What is the same in every NordLynx tunnel (desktop spec §5.5).
+const (
+	nordLynxAddress   = "10.5.0.2/32"
+	nordLynxMTU       = 1280
+	nordLynxPort      = 51820
+	nordLynxKeepalive = 25
+	everyIPv4         = "0.0.0.0/0"
+)
+
+// endpoint is the tunnel part of the config.
+func (c Config) endpoint() object {
+	if c.WireGuard() {
+		return object{
+			"type":        "wireguard",
+			"tag":         tunnelTag,
+			"system":      false,
+			"address":     []string{nordLynxAddress},
+			"private_key": c.PrivateKey,
+			"mtu":         nordLynxMTU,
+			"peers": []object{{
+				"address":                       c.Server,
+				"port":                          nordLynxPort,
+				"public_key":                    c.PublicKey,
+				"allowed_ips":                   []string{everyIPv4},
+				"persistent_keepalive_interval": nordLynxKeepalive,
+			}},
+		}
+	}
 	var ca []string
 	for line := range strings.Lines(c.CA) {
 		if line = strings.TrimSpace(line); line != "" {
 			ca = append(ca, line)
 		}
 	}
+	return object{
+		"type":        "openvpn-client",
+		"tag":         tunnelTag,
+		"system":      false,
+		"server":      c.Server,
+		"server_port": 1194,
+		"network":     "udp",
+		"username":    c.Username,
+		"password":    c.Password,
+		"tls": object{
+			"certificate":            ca,
+			"server_name":            "openvpn.gen-vpn.com",
+			"remote_certificate_tls": "server",
+		},
+		"data_ciphers":          []string{"AES-256-GCM"},
+		"data_ciphers_fallback": "AES-256-GCM",
+		"route_no_pull":         true,
+		"explicit_exit_notify":  2,
+		"mtu":                   1400,
+	}
+}
+
+// Render returns the sing-box config. It holds secrets: never store or log it.
+func (c Config) Render() []byte {
 	data, err := json.Marshal(object{
 		"log": object{"level": "info", "timestamp": true},
 		"dns": object{
@@ -51,26 +107,7 @@ func (c Config) Render() []byte {
 			"final":    dnsTag,
 			"strategy": "ipv4_only",
 		},
-		"endpoints": []object{{
-			"type":        "openvpn-client",
-			"tag":         tunnelTag,
-			"system":      false,
-			"server":      c.Server,
-			"server_port": 1194,
-			"network":     "udp",
-			"username":    c.Username,
-			"password":    c.Password,
-			"tls": object{
-				"certificate":            ca,
-				"server_name":            "openvpn.gen-vpn.com",
-				"remote_certificate_tls": "server",
-			},
-			"data_ciphers":          []string{"AES-256-GCM"},
-			"data_ciphers_fallback": "AES-256-GCM",
-			"route_no_pull":         true,
-			"explicit_exit_notify":  2,
-			"mtu":                   1400,
-		}},
+		"endpoints": []object{c.endpoint()},
 		"inbounds": []object{{
 			"type":        "mixed",
 			"tag":         inboundTag,
@@ -191,11 +228,14 @@ func checkTunnel(cfg object) error {
 		return fmt.Errorf("want one endpoint, got %d", len(endpoints))
 	}
 	e := endpoints[0]
-	if text(e, "type") != "openvpn-client" || text(e, "tag") != tunnelTag {
-		return errors.New("the endpoint must be the OpenVPN tunnel")
+	if kind := text(e, "type"); kind != "openvpn-client" && kind != "wireguard" || text(e, "tag") != tunnelTag {
+		return errors.New("the endpoint must be the OpenVPN or the WireGuard tunnel")
 	}
 	if e["system"] != false {
 		return errors.New("the endpoint must have system: false (no TUN device)")
+	}
+	if text(e, "type") == "wireguard" {
+		return checkWireGuard(e)
 	}
 	if !isIPv4(text(e, "server")) {
 		return errors.New("the Server must be an IPv4 address") // a name would need DNS outside the tunnel
@@ -205,6 +245,41 @@ func checkTunnel(cfg object) error {
 		return errors.New("the CA certificate must be inline")
 	}
 	return nil
+}
+
+func checkWireGuard(e object) error {
+	peers := children(e, "peers")
+	if len(peers) != 1 {
+		return fmt.Errorf("want one WireGuard peer, got %d", len(peers))
+	}
+	peer := peers[0]
+	if !isIPv4(text(peer, "address")) {
+		return errors.New("the Server must be an IPv4 address")
+	}
+	if !isKey(text(e, "private_key")) || !isKey(text(peer, "public_key")) {
+		return errors.New("the WireGuard keys must be 32 bytes in base64")
+	}
+	if !isOnly(e["address"], nordLynxAddress) || !isOnly(peer["allowed_ips"], everyIPv4) {
+		return errors.New("the WireGuard addresses must be those of NordLynx")
+	}
+	// JSON numbers are float64.
+	if e["mtu"] != float64(nordLynxMTU) || peer["port"] != float64(nordLynxPort) || peer["persistent_keepalive_interval"] != float64(nordLynxKeepalive) {
+		return errors.New("the WireGuard MTU, port and keepalive must be those of NordLynx")
+	}
+	return errors.Join(
+		only("the endpoint", e, "type", "tag", "system", "address", "private_key", "mtu", "peers"),
+		only("the peer", peer, "address", "port", "public_key", "allowed_ips", "persistent_keepalive_interval"))
+}
+
+func isKey(s string) bool {
+	b, err := base64.StdEncoding.DecodeString(s)
+	return len(s) == 44 && err == nil && len(b) == 32
+}
+
+// isOnly says whether v is a list of just this text.
+func isOnly(v any, want string) bool {
+	list, _ := v.([]any)
+	return len(list) == 1 && list[0] == want
 }
 
 func checkOutbounds(cfg object) error {

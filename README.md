@@ -18,7 +18,7 @@ so each port has its own stable exit IP.
 - **No telemetry.** See [PRIVACY.md](PRIVACY.md) for every network call the app makes.
 
 For a Linux server, SSH or scripts there is also [`pfarm`](cli/README.md), a new
-command-line version for Linux and macOS (HMA only).
+command-line version for Linux and macOS (HMA and NordVPN only).
 
 ## Contents
 

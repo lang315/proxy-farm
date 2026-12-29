@@ -7,29 +7,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
-// Location is one city HMA sells.
-type Location struct {
-	// Name is what the user types: HMA's location key in lower case, such as
-	// us-or-portland. The key tells apart cities of the same name.
-	Name        string `json:"name"`
-	Key         string `json:"key"`
-	Country     string `json:"country"`
-	CountryCode string `json:"countryCode"`
-	City        string `json:"city"`
-}
+// Location is one city HMA sells. Its Name is the Key in lower case, such as
+// us-or-portland: the key tells apart cities of the same name.
+type Location = store.Location
 
 var notInName = regexp.MustCompile(`[^a-z0-9]+`)
-
-// Matches reports whether filter is the country code, or begins a word of the
-// country name or city; case is ignored. Any other substring would make "us"
-// list Australia and Russia. An empty filter matches everything.
-func (l Location) Matches(filter string) bool {
-	f := strings.ToLower(strings.TrimSpace(filter))
-	wordStart := func(s string) bool { return strings.Contains(" "+strings.ToLower(s), " "+f) }
-	return f == "" || strings.EqualFold(l.CountryCode, f) || wordStart(l.Country) || wordStart(l.City)
-}
 
 // Locations fetches the active Locations, sorted by country and city. The app
 // sends no token here. It discovers no Server.

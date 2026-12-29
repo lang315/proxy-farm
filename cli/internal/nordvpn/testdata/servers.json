@@ -1,0 +1,841 @@
+[
+ {
+  "hostname": "vn53.nordvpn.com",
+  "station": "192.0.2.3",
+  "load": 20,
+  "status": "online",
+  "groups": [
+   {
+    "id": 11
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 234,
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "id": 3196,
+      "name": "Hanoi"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+     }
+    ],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   },
+   {
+    "identifier": "virtual_location",
+    "values": [
+     {
+      "value": "true"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "vn52.nordvpn.com",
+  "station": "192.0.2.1",
+  "load": 15,
+  "status": "online",
+  "groups": [
+   {
+    "id": 11
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 234,
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "id": 3196,
+      "name": "Hanoi"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+     }
+    ],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   },
+   {
+    "identifier": "virtual_location",
+    "values": [
+     {
+      "value": "true"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "vn57.nordvpn.com",
+  "station": "198.51.100.67",
+  "load": 15,
+  "status": "online",
+  "groups": [
+   {
+    "id": 11
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 234,
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "id": 3197,
+      "name": "Ho Chi Minh City"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+     }
+    ],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   },
+   {
+    "identifier": "virtual_location",
+    "values": [
+     {
+      "value": "true"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "vn56.nordvpn.com",
+  "station": "198.51.100.45",
+  "load": 12,
+  "status": "online",
+  "groups": [
+   {
+    "id": 11
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 234,
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "id": 3197,
+      "name": "Ho Chi Minh City"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+     }
+    ],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   },
+   {
+    "identifier": "virtual_location",
+    "values": [
+     {
+      "value": "true"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "vn61.nordvpn.com",
+  "station": "198.51.100.111",
+  "load": 12,
+  "status": "online",
+  "groups": [
+   {
+    "id": 11
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 234,
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "id": 3197,
+      "name": "Ho Chi Minh City"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+     }
+    ],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   },
+   {
+    "identifier": "virtual_location",
+    "values": [
+     {
+      "value": "true"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "br1.nordvpn.com",
+  "station": "203.0.113.10",
+  "load": 30,
+  "status": "online",
+  "groups": [
+   {
+    "id": 11
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 30,
+     "code": "BR",
+     "name": "Brazil",
+     "city": {
+      "id": 300,
+      "name": "São Paulo"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC="
+     }
+    ],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "vn99.nordvpn.com",
+  "station": "192.0.2.99",
+  "load": 1,
+  "status": "online",
+  "groups": [
+   {
+    "id": 11
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 234,
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "id": 3196,
+      "name": "Hanoi"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "vn98.nordvpn.com",
+  "station": "192.0.2.98",
+  "load": 1,
+  "status": "online",
+  "groups": [
+   {
+    "id": 11
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 234,
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "id": 3196,
+      "name": "Hanoi"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "not-a-key"
+     }
+    ],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "vn97.nordvpn.com",
+  "station": "",
+  "load": 1,
+  "status": "online",
+  "groups": [
+   {
+    "id": 11
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 234,
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "id": 3196,
+      "name": "Hanoi"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+     }
+    ],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   },
+   {
+    "identifier": "virtual_location",
+    "values": [
+     {
+      "value": "true"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "vn96.nordvpn.com",
+  "station": "192.0.2.96",
+  "load": 1,
+  "status": "online",
+  "groups": [
+   {
+    "id": 11
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "name": ""
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+     }
+    ],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "vn95.nordvpn.com",
+  "station": "192.0.2.95",
+  "load": 1,
+  "status": "online",
+  "groups": [
+   {
+    "id": 9
+   },
+   {
+    "id": 23
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 234,
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "id": 3196,
+      "name": "Hanoi"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+     }
+    ],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   },
+   {
+    "identifier": "virtual_location",
+    "values": [
+     {
+      "value": "true"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "vn94.nordvpn.com",
+  "station": "192.0.2.94",
+  "load": 1,
+  "status": "online",
+  "groups": [
+   {
+    "id": 1
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 234,
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "id": 3196,
+      "name": "Hanoi"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+     }
+    ],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   },
+   {
+    "identifier": "virtual_location",
+    "values": [
+     {
+      "value": "true"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "vn93.nordvpn.com",
+  "station": "192.0.2.93",
+  "load": 1,
+  "status": "offline",
+  "groups": [
+   {
+    "id": 11
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 234,
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "id": 3196,
+      "name": "Hanoi"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+     }
+    ],
+    "pivot": {
+     "status": "online"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   },
+   {
+    "identifier": "virtual_location",
+    "values": [
+     {
+      "value": "true"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "hostname": "vn92.nordvpn.com",
+  "station": "192.0.2.92",
+  "load": 1,
+  "status": "online",
+  "groups": [
+   {
+    "id": 11
+   }
+  ],
+  "locations": [
+   {
+    "country": {
+     "id": 234,
+     "code": "VN",
+     "name": "Vietnam",
+     "city": {
+      "id": 3196,
+      "name": "Hanoi"
+     }
+    }
+   }
+  ],
+  "technologies": [
+   {
+    "identifier": "openvpn_udp",
+    "metadata": [],
+    "pivot": {
+     "status": "online"
+    }
+   },
+   {
+    "identifier": "wireguard_udp",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+     }
+    ],
+    "pivot": {
+     "status": "maintenance"
+    }
+   }
+  ],
+  "specifications": [
+   {
+    "identifier": "version",
+    "values": [
+     {
+      "value": "2.1.0"
+     }
+    ]
+   },
+   {
+    "identifier": "virtual_location",
+    "values": [
+     {
+      "value": "true"
+     }
+    ]
+   }
+  ]
+ }
+]

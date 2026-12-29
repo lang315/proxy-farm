@@ -19,7 +19,8 @@ const (
 	together    = 15 * time.Second
 	incidentFor = 2 * time.Minute
 
-	// HMA replaces its Servers. One that it no longer lists is forgotten after this.
+	// HMA replaces its Servers often, and NordVPN's least loaded ones change with every
+	// list. One that is no longer named is forgotten after this.
 	staleAfter = time.Hour
 )
 
@@ -30,8 +31,8 @@ func within(at, now time.Time, d time.Duration) bool {
 	return now.Round(0).Sub(at).Abs() < d
 }
 
-// Merge adds HMA's latest answer to the known Servers of its Location, in HMA's
-// order. A Server that is missing from it stays for an hour, or while it is held
+// Merge adds the Provider's latest answer to the known Servers of its Location, in
+// the order of the answer. A Server that is missing from it stays for an hour, or while it is held
 // or set aside as refused.
 func Merge(known []store.Server, found []string, held func(ip string) bool, now time.Time) []store.Server {
 	var merged []store.Server
@@ -54,6 +55,9 @@ func find(known []store.Server, ip string) store.Server {
 	}
 	return store.Server{IP: ip}
 }
+
+// PublicKey returns the key of a Server; empty if there is none.
+func PublicKey(known []store.Server, ip string) string { return find(known, ip).PublicKey }
 
 func update(known []store.Server, s store.Server) []store.Server {
 	known = slices.Clone(known)
@@ -101,7 +105,7 @@ func Refused(known []store.Server, ip string, now time.Time) bool {
 }
 
 // Best returns the allowed Server with the most recent success, or else the first
-// one in HMA's order, but none that refused the credentials.
+// one in the Provider's order, but none that refused the credentials.
 func Best(known []store.Server, now time.Time, allowed func(ip string) bool) (ip string, ok bool) {
 	var best store.Server
 	for _, s := range known {
@@ -112,7 +116,8 @@ func Best(known []store.Server, now time.Time, allowed func(ip string) bool) (ip
 	return best.IP, best.IP != ""
 }
 
-// Health is what serve knows about Servers and forgets when it ends.
+// Health is what serve knows about the Servers of one Provider and forgets when it
+// ends.
 type Health struct {
 	dead     map[string]time.Time
 	failed   map[int]time.Time // by Port number

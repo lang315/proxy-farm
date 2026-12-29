@@ -203,7 +203,7 @@ func (a *account) token(ctx context.Context, rejected string) (string, store.Dev
 	state, secrets, token, good := a.state, a.secrets, a.accessToken, a.tokenGood()
 	a.mu.Unlock()
 	if state.Device == nil || secrets.LicenseKey == "" {
-		return "", store.Device{}, errNotSignedIn
+		return "", store.Device{}, errNotSignedInHMA
 	}
 	device := *state.Device
 	if good && token != rejected {

@@ -13,34 +13,62 @@ import (
 	"golang.org/x/term"
 
 	"github.com/lang315/proxy-farm/cli/internal/daemon"
+	"github.com/lang315/proxy-farm/cli/internal/nordvpn"
 )
 
-// The license key is never an argument: it would end up in the shell history
-// and the process list.
-func login(dir string) error {
-	key, err := readKey(os.Stdin)
+// A license key or token is never an argument: it would end up in the shell
+// history and the process list.
+func login(dir, provider string) error {
+	command, prompt, done := "login", "HMA license key", "Signed in."
+	if provider == daemon.NordVPN {
+		command, prompt, done = "login-nordvpn", "Nord access token or NordLynx private key", "Signed in to NordVPN."
+	}
+	key, err := readKey(os.Stdin, prompt)
 	if err != nil {
 		return err
 	}
-	if err := call(dir, "login", daemon.LoginRequest{Key: key}, &struct{}{}); err != nil {
+	// Refused here, before serve: it would go to HMA as a license key.
+	if command == "login" && (nordvpn.IsToken(key) || nordvpn.IsKey(key)) {
+		return errors.New("that looks like a Nord access token or a NordLynx private key, not like an HMA license key, and was sent nowhere; to sign in to NordVPN run: pfarm login nordvpn")
+	}
+	if err := call(dir, command, daemon.LoginRequest{Key: key}, &struct{}{}); err != nil {
 		return err
 	}
-	fmt.Println("Signed in.")
+	fmt.Println(done)
 	return nil
 }
 
-func logout(dir string) error {
-	if err := call(dir, "logout", struct{}{}, &struct{}{}); err != nil {
+func logout(dir, provider string) error {
+	var result daemon.LogoutResult
+	// Without a name, serve says which one it signed out of.
+	command := "logout"
+	if provider == daemon.NordVPN {
+		command = "logout-nordvpn"
+	}
+	if err := call(dir, command, daemon.LogoutRequest{Provider: provider}, &result); err != nil {
 		return err
 	}
-	fmt.Println("Signed out: the license key and credentials were deleted.")
-	fmt.Println("All Ports are stopped; the list of Ports is kept.")
-	fmt.Println("The Device slot at HMA is not released; pfarm keeps its fingerprint, so the next login reuses it.")
+	if result.Provider == daemon.NordVPN {
+		fmt.Println("Signed out of NordVPN: the NordLynx key was deleted.")
+	} else {
+		fmt.Println("Signed out: the license key and credentials were deleted.")
+	}
+	switch {
+	case !result.Remaining:
+		fmt.Println("All Ports are stopped; the list of Ports is kept.")
+	case result.Provider == daemon.NordVPN:
+		fmt.Println("NordVPN's Ports are stopped; the list of Ports is kept. You are still signed in to HMA.")
+	default:
+		fmt.Println("HMA's Ports are stopped; the list of Ports is kept. You are still signed in to NordVPN.")
+	}
+	if result.Provider != daemon.NordVPN {
+		fmt.Println("The Device slot at HMA is not released; pfarm keeps its fingerprint, so the next login reuses it.")
+	}
 	return nil
 }
 
 // readKey asks without echo on a terminal and otherwise takes the first line.
-func readKey(in *os.File) (string, error) {
+func readKey(in *os.File, what string) (string, error) {
 	var key string
 	if fd := int(in.Fd()); term.IsTerminal(fd) {
 		state, err := term.GetState(fd)
@@ -61,7 +89,7 @@ func readKey(in *os.File) (string, error) {
 				os.Exit(130)
 			}
 		}()
-		fmt.Fprint(os.Stderr, "HMA license key: ")
+		fmt.Fprint(os.Stderr, what+": ")
 		data, err := term.ReadPassword(fd)
 		fmt.Fprintln(os.Stderr)
 		if err != nil {
@@ -76,7 +104,7 @@ func readKey(in *os.File) (string, error) {
 		key = line
 	}
 	if key = strings.TrimSpace(key); key == "" {
-		return "", errors.New("no license key given")
+		return "", errors.New("no " + strings.TrimPrefix(what, "HMA ") + " given")
 	}
 	return key, nil
 }

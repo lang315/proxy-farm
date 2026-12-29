@@ -95,6 +95,7 @@ type run struct {
 	Port, Pid, Group        int
 	At                      int64 // Unix ms
 	Args, Env               []string
+	Config                  json.RawMessage // of a WireGuard tunnel
 }
 
 // runs returns every start of sing-box so far.
