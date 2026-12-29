@@ -29,10 +29,18 @@ type fakeNord struct {
 	calls  []string
 	status int    // of the credentials; 0 for a good answer
 	vpnEnd string // of the vpn service
+	down   bool   // of the Server list
 }
+
+// The desktop app's recorded Server list.
+const nordServers = "../../internal/nordvpn/testdata/servers.json"
 
 func newFakeNord(t *testing.T) *fakeNord {
 	t.Helper()
+	list, err := os.ReadFile(nordServers)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := &fakeNord{vpnEnd: "2100-01-01 00:00:00"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -49,6 +57,15 @@ func newFakeNord(t *testing.T) *fakeNord {
 			reply(w, object{"nordlynx_private_key": nordKey})
 		case "/v1/users/services":
 			reply(w, []object{{"service": object{"identifier": "vpn"}, "expires_at": f.vpnEnd}})
+		case "/v1/servers":
+			if r.Header.Get("Authorization") != "" {
+				t.Error("the public list was asked for with a credential")
+			}
+			if f.down {
+				w.WriteHeader(503)
+				return
+			}
+			w.Write(list)
 		default:
 			w.WriteHeader(404)
 		}
@@ -145,11 +162,10 @@ func TestNordSignIn(t *testing.T) {
 	if secrets["nordlynxKey"] != nordKey || password == nil || secrets["licenseKey"] != "" {
 		t.Errorf("secrets = %v", secrets)
 	}
-	// Only NordVPN: nothing is listed or added yet, and nothing breaks.
-	if r := pfarm(t, dir, "locations"); r.code != 0 || !strings.Contains(r.stderr, "cannot be listed yet") {
-		t.Errorf("locations = %+v", r)
+	// Only NordVPN.
+	if got := names(t, pfarm(t, dir, "locations", "--json")); !slices.Equal(got, nordNames) {
+		t.Errorf("locations = %v", got)
 	}
-	wantFailure(t, pfarm(t, dir, "add", "nordvpn:vn-hanoi"), "cannot be listed yet")
 	wantFailure(t, pfarm(t, dir, "add", "us-or-portland"), "not signed in")
 
 	// A failed sign-in leaves this one. A key needs no call and replaces it.
@@ -159,7 +175,7 @@ func TestNordSignIn(t *testing.T) {
 		t.Errorf("secrets = %v", got)
 	}
 	nord.take()
-	other := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	other := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))
 	try(other, "")
 	if got := readJSON(t, filepath.Join(dir, "secrets.json")); got["nordlynxKey"] != other || got["proxyPassword"] != password {
 		t.Errorf("secrets = %v", got)
@@ -252,5 +268,85 @@ func TestSignOutOfOneProvider(t *testing.T) {
 	}
 	if got := readJSON(t, secrets); got["nordlynxKey"] != nordKey || got["proxyPassword"] != both["proxyPassword"] {
 		t.Errorf("secrets = %v", got)
+	}
+}
+
+var nordNames = []string{"nordvpn:br-sao-paulo", "nordvpn:vn-hanoi", "nordvpn:vn-ho-chi-minh-city"}
+
+func TestNordLocations(t *testing.T) {
+	t.Parallel()
+	nord := newFakeNord(t)
+	f := newFarm(t, "PFARM_TEST_NORDVPN_URL="+nord.url)
+	// A Nord token is no HMA license key: nothing is sent.
+	f.hma.take()
+	wantFailure(t, login(t, f.dir, nordToken), "pfarm login nordvpn")
+	if calls := f.hma.take(); len(calls) != 0 {
+		t.Errorf("a token reached HMA: %+v", calls)
+	}
+	if r := loginNord(t, f.dir, nordKey); r.code != 0 {
+		t.Fatalf("login = %+v", r)
+	}
+
+	// Both, by country and city.
+	all := []string{"au-2-sydney", "nordvpn:br-sao-paulo", "us-ny-new-york", "us-me-portland", "us-or-portland", "nordvpn:vn-hanoi", "nordvpn:vn-ho-chi-minh-city"}
+	nord.take()
+	if got := names(t, pfarm(t, f.dir, "locations", "--json")); !slices.Equal(got, all) {
+		t.Errorf("names = %v", got)
+	}
+	for filter, want := range map[string][]string{
+		"vn":    nordNames[1:],
+		"são":   nordNames[:1],
+		"austr": {"au-2-sydney"},
+		"n":     {"us-ny-new-york"},
+	} {
+		if got := names(t, pfarm(t, f.dir, "locations", "--json", filter)); !slices.Equal(got, want) {
+			t.Errorf("%q = %v, want %v", filter, got, want)
+		}
+	}
+	r := pfarm(t, f.dir, "locations")
+	table := strings.Join(strings.Fields(r.stdout), " ")
+	for _, row := range []string{
+		"nordvpn:br-sao-paulo Brazil (BR) São Paulo 1",
+		"nordvpn:vn-hanoi Vietnam (VN) Hanoi (virtual) 2",
+		"nordvpn:vn-ho-chi-minh-city Vietnam (VN) Ho Chi Minh City (virtual) 3",
+		"us-ny-new-york United States (US) New York ?",
+	} {
+		if !strings.Contains(table, row) {
+			t.Errorf("no %q in:\n%s", row, r.stdout)
+		}
+	}
+	json := pfarm(t, f.dir, "locations", "--json", "hanoi").stdout
+	if !strings.Contains(json, `"virtual":true,"servers":2`) {
+		t.Errorf("json = %s", json)
+	}
+	// One request, for all of this.
+	if calls := nord.take(); !slices.Equal(calls, []string{"/v1/servers"}) {
+		t.Errorf("calls = %v", calls)
+	}
+	cache := filepath.Join(f.dir, "nordvpn-servers.json")
+	if info, err := os.Stat(cache); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("cache: %v, %v", info, err)
+	}
+	if data, err := os.ReadFile(cache); err != nil || !strings.Contains(string(data), `"ip":"192.0.2.1","publicKey":"AAAA`) {
+		t.Errorf("cache = %s, %v", data, err)
+	}
+
+	// No Port can be made there yet.
+	wantFailure(t, pfarm(t, f.dir, "add", "nordvpn:vn-hanoi"), "not supported yet")
+	wantFailure(t, pfarm(t, f.dir, "add", "nordvpn:vn-hano"), "close matches:\n  nordvpn:vn-hanoi")
+	if rows := f.ls(t); len(rows) != 0 {
+		t.Errorf("rows = %+v", rows)
+	}
+
+	// NordVPN fails without a list: HMA's is shown.
+	nord.mu.Lock()
+	nord.down = true
+	nord.mu.Unlock()
+	if err := os.Remove(cache); err != nil {
+		t.Fatal(err)
+	}
+	r = pfarm(t, f.dir, "locations", "--json")
+	if !strings.Contains(r.stderr, "cannot list the Locations of NordVPN") || !slices.Equal(names(t, r), allNames) {
+		t.Errorf("NordVPN down = %+v", r)
 	}
 }

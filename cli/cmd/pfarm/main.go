@@ -55,9 +55,11 @@ Commands:
                 with --listen 0.0.0.0 the first address of a network interface;
                 --host prints another one
   locations [--json] [filter]
-                list the Locations; filter by country code, or by the start of a
-                word of the country or city; SERVERS is how many pfarm knows
-                there, "?" before the first Port
+                list the Locations of every Provider you are signed in to, those
+                of NordVPN named nordvpn:...; filter by country code, or by the
+                start of a word of the country or city; SERVERS is how many
+                there are, "?" for HMA before the first Port; (virtual) marks
+                Servers that stand in another country
   login [hma|nordvpn]
                 sign in, to HMA if not named, with its license key, or to
                 NordVPN with an access token of your Nord Account or your

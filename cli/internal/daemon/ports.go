@@ -206,7 +206,7 @@ func newPorts(ctx context.Context, a *account, l *locations, bin, listen string,
 		health:   pool.NewHealth(),
 		fetch:    a.fetchCredentials,
 	}
-	p.hma, p.nordvpn = hmaProvider{a, p}, nordProvider{a}
+	p.hma, p.nordvpn = hmaProvider{a, p}, nordProvider{a, newNordList(a.dir, a.nord.Locations)}
 	a.renewed = p.renewed
 	if o.ExitIPServices != nil {
 		p.services = o.ExitIPServices

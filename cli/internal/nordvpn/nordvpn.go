@@ -23,6 +23,8 @@ const (
 	apiHost         = "https://api.nordvpn.com"
 	credentialsPath = "/v1/users/services/credentials"
 	servicesPath    = "/v1/users/services"
+	// Far above what the two sign-in requests answer.
+	maxAnswer = 1 << 20
 )
 
 var (
@@ -77,7 +79,7 @@ func New(override string) (*Client, error) {
 func (c *Client) Exchange(ctx context.Context, token string) (string, error) {
 	basic := base64.StdEncoding.EncodeToString([]byte("token:" + token))
 	redact.Add(token, basic)
-	status, body, err := c.get(ctx, credentialsPath, basic)
+	status, body, err := c.get(ctx, c.http, credentialsPath, basic, maxAnswer)
 	switch {
 	case err != nil:
 		return "", fmt.Errorf("%w: %v", ErrNetwork, err)
@@ -107,7 +109,7 @@ func (c *Client) Exchange(ctx context.Context, token string) (string, error) {
 
 // ended says that the vpn service has. A list that cannot be read says nothing.
 func (c *Client) ended(ctx context.Context, basic string) bool {
-	status, body, err := c.get(ctx, servicesPath, basic)
+	status, body, err := c.get(ctx, c.http, servicesPath, basic, maxAnswer)
 	var services []json.RawMessage
 	if err != nil || status < 200 || status > 299 || json.Unmarshal(body, &services) != nil || services == nil {
 		return false
@@ -128,18 +130,21 @@ func (c *Client) ended(ctx context.Context, basic string) bool {
 	return true
 }
 
-func (c *Client) get(ctx context.Context, path, basic string) (status int, body []byte, err error) {
+// get reads at most limit bytes. Without basic it sends no credential.
+func (c *Client) get(ctx context.Context, client *http.Client, path, basic string, limit int64) (status int, body []byte, err error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.api+path, nil)
 	if err != nil {
 		return 0, nil, err
 	}
 	request.Header.Set("Accept", "application/json")
-	request.Header.Set("Authorization", "Basic "+basic)
-	response, err := c.http.Do(request)
+	if basic != "" {
+		request.Header.Set("Authorization", "Basic "+basic)
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer response.Body.Close()
-	body, err = io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	body, err = io.ReadAll(io.LimitReader(response.Body, limit))
 	return response.StatusCode, body, err
 }

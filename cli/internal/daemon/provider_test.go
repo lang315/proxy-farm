@@ -17,8 +17,10 @@ import (
 // other is a second Provider that never refuses anything.
 type other struct {
 	*ports
-	out   bool     // signed out; guarded by account.mu, like calls
-	calls []string // what may reach a network
+	out   bool             // signed out; guarded by account.mu, like calls
+	calls []string         // what may reach a network
+	all   []store.Location // what it sells instead of the two below
+	fail  error            // of the list
 }
 
 func (o *other) call(what string) { o.set(func() { o.calls = append(o.calls, what) }) }
@@ -35,6 +37,9 @@ func (o *other) tryNow()                       {}
 func (o *other) recheck(context.Context) error { o.call("recheck"); return nil }
 func (o *other) upkeep(context.Context)        { o.call("upkeep") }
 func (o *other) locations(context.Context) ([]store.Location, string, error) {
+	if o.all != nil || o.fail != nil {
+		return o.all, "", o.fail
+	}
 	return []store.Location{{Name: "nordvpn:xx-a", Key: "nordvpn:xx-a", CountryCode: "XX"}, {Name: "nordvpn:xx-b", Key: "nordvpn:xx-b", CountryCode: "XX"}}, "", nil
 }
 func (o *other) discover(_ context.Context, keys []string) map[string]error {

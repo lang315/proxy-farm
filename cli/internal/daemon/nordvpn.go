@@ -1,7 +1,7 @@
 package daemon
 
-// NordVPN as a Provider. So far only the sign-in: its Locations and Ports are
-// not there yet.
+// NordVPN as a Provider. So far the sign-in and the Locations: its Ports are not
+// there yet.
 
 import (
 	"cmp"
@@ -51,7 +51,10 @@ func (a *account) loginNordVPN(ctx context.Context, in LoginRequest) (struct{}, 
 	return struct{}{}, nil
 }
 
-type nordProvider struct{ *account }
+type nordProvider struct {
+	*account
+	list *nordList
+}
 
 func (n nordProvider) ready() error {
 	if n.secrets.NordLynxKey == "" {
@@ -67,19 +70,34 @@ func (nordProvider) tryNow()                       {}
 func (nordProvider) recheck(context.Context) error { return nil }
 func (nordProvider) upkeep(context.Context)        {}
 
-func (n nordProvider) locations(context.Context) ([]store.Location, string, error) {
+var errNordPorts = errors.New("NordVPN Ports are not supported yet")
+
+func (n nordProvider) locations(ctx context.Context) ([]store.Location, string, error) {
 	n.mu.Lock()
-	defer n.mu.Unlock()
-	if err := n.ready(); err != nil {
-		return nil, "", err
+	err := n.ready()
+	n.mu.Unlock()
+	if err != nil {
+		return nil, "", err // a stored list does not replace a sign-in
 	}
-	return nil, "NordVPN's Locations cannot be listed yet", nil
+	list, warning, err := n.list.all(ctx)
+	all := make([]store.Location, len(list))
+	for i, l := range list {
+		all[i] = l.Location
+	}
+	return all, warning, err
 }
 
-func (nordProvider) discover(context.Context, []string) map[string]error { return nil }
+// discover refuses, so that add creates no Port that could not connect.
+func (nordProvider) discover(_ context.Context, keys []string) map[string]error {
+	failed := map[string]error{}
+	for _, key := range keys {
+		failed[key] = errNordPorts
+	}
+	return failed
+}
 
 func (nordProvider) tunnel(store.Port, *live) (engine.Config, error) {
-	return engine.Config{}, errors.New("NordVPN Ports are not supported yet")
+	return engine.Config{}, errNordPorts
 }
 
 func (nordProvider) refused(_ context.Context, _ int, _ *live, err error) (error, bool) {

@@ -28,6 +28,9 @@ func locations(dir, filter string, asJSON bool) error {
 		if l.Servers > 0 {
 			servers = strconv.Itoa(l.Servers)
 		}
+		if l.Virtual {
+			l.City += " (virtual)"
+		}
 		fmt.Fprintf(table, "%s\t%s (%s)\t%s\t%s\n", l.Name, l.Country, l.CountryCode, l.City, servers)
 	}
 	return table.Flush()

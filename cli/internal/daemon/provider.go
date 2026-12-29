@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lang315/proxy-farm/cli/internal/engine"
+	"github.com/lang315/proxy-farm/cli/internal/nordvpn"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
@@ -47,18 +48,18 @@ type provider interface {
 	refused(ctx context.Context, number int, l *live, err error) (_ error, again bool)
 }
 
-// Begins the names and keys of NordVPN's Locations. HMA's have no such prefix.
-const nordvpnPrefix = "nordvpn:"
-
 // provider says whose a Location is, by its key or by its name.
 func (p *ports) provider(location string) provider {
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(location)), nordvpnPrefix) {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(location)), nordvpn.LocationPrefix) {
 		return p.nordvpn
 	}
 	return p.hma
 }
 
 func (p *ports) providers() []provider { return []provider{p.hma, p.nordvpn} }
+
+// As providers lists them.
+var providerNames = []string{"HMA", "NordVPN"}
 
 // providerOf needs account.mu.
 func (p *ports) providerOf(number int) provider { return p.provider(p.port(number).LocationKey) }

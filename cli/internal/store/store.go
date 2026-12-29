@@ -64,6 +64,10 @@ type Location struct {
 	Country     string `json:"country"`
 	CountryCode string `json:"countryCode"`
 	City        string `json:"city"`
+	// Virtual says that the Servers stand in another country than this one.
+	Virtual bool `json:"virtual,omitempty"`
+	// Servers is the size of the Server pool; 0 if not known.
+	Servers int `json:"servers,omitempty"`
 }
 
 // Matches reports whether filter is the country code, or begins a word of the

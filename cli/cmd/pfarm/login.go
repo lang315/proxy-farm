@@ -13,6 +13,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/lang315/proxy-farm/cli/internal/daemon"
+	"github.com/lang315/proxy-farm/cli/internal/nordvpn"
 )
 
 // A license key or token is never an argument: it would end up in the shell
@@ -25,6 +26,10 @@ func login(dir, provider string) error {
 	key, err := readKey(os.Stdin, prompt)
 	if err != nil {
 		return err
+	}
+	// Refused here, before serve: it would go to HMA as a license key.
+	if command == "login" && nordvpn.IsToken(key) {
+		return errors.New("that is a Nord access token, not an HMA license key; to sign in to NordVPN run: pfarm login nordvpn")
 	}
 	if err := call(dir, command, daemon.LoginRequest{Key: key}, &struct{}{}); err != nil {
 		return err

@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 
+	"github.com/lang315/proxy-farm/cli/internal/redact"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
@@ -14,42 +17,67 @@ type LocationsRequest struct {
 	Filter string `json:"filter"`
 }
 
-// Location is one Location of the list.
-type Location struct {
-	store.Location
-	// Servers is the size of its Server pool; 0 if nobody asked about it yet.
-	Servers int `json:"servers,omitempty"`
-}
-
 type LocationsResult struct {
-	Locations []Location `json:"locations"`
-	// Warning says why the list is an old one; empty otherwise.
+	Locations []store.Location `json:"locations"`
+	// Warning says why a list is an old one or missing; empty otherwise.
 	Warning string `json:"warning,omitempty"`
 }
 
 // listLocations lists what the Providers sell that the user is signed in to.
+// One that fails does not hide the other.
 func (p *ports) listLocations(ctx context.Context, in LocationsRequest) (LocationsResult, error) {
-	out := LocationsResult{Locations: []Location{}}
-	signedIn := false
-	for _, v := range p.providers() {
-		all, warning, err := v.locations(ctx)
-		if errors.Is(err, errNotSignedIn) {
-			continue
-		}
-		if err != nil {
-			return LocationsResult{}, err
-		}
-		signedIn = true
-		out.Warning = cmp.Or(out.Warning, warning)
-		state, _ := p.account.snapshot()
-		for _, location := range all {
-			if location.Matches(in.Filter) {
-				out.Locations = append(out.Locations, Location{location, len(state.Pools[location.Key])})
+	providers := p.providers()
+	answers := make([]struct {
+		all     []store.Location
+		warning string
+		err     error
+	}, len(providers))
+	var wg sync.WaitGroup
+	for i, v := range providers {
+		wg.Go(func() { answers[i].all, answers[i].warning, answers[i].err = v.locations(ctx) })
+	}
+	wg.Wait()
+
+	var all []store.Location
+	var warnings []string
+	var failed []error
+	listed := false
+	for i, a := range answers {
+		switch {
+		case errors.Is(a.err, errNotSignedIn):
+		case a.err != nil:
+			failed = append(failed, a.err)
+			warnings = append(warnings, fmt.Sprintf("cannot list the Locations of %s: %v", providerNames[i], a.err))
+		default:
+			listed = true
+			all = append(all, a.all...)
+			if a.warning != "" {
+				warnings = append(warnings, a.warning)
 			}
 		}
 	}
-	if !signedIn {
-		return LocationsResult{}, errNotSignedIn
+	if !listed {
+		return LocationsResult{}, cmp.Or(errors.Join(failed...), errNotSignedIn)
+	}
+
+	// By country, then city, so that what both sell there stands together. The
+	// Providers may not name a country alike: its first name places it.
+	countries := map[string]string{}
+	for _, l := range all {
+		countries[l.CountryCode] = cmp.Or(countries[l.CountryCode], l.Country)
+	}
+	slices.SortStableFunc(all, func(a, b store.Location) int {
+		return cmp.Or(strings.Compare(countries[a.CountryCode], countries[b.CountryCode]),
+			strings.Compare(a.CountryCode, b.CountryCode), strings.Compare(a.City, b.City))
+	})
+
+	out := LocationsResult{Locations: []store.Location{}, Warning: redact.String(strings.Join(warnings, "; "))}
+	state, _ := p.account.snapshot()
+	for _, location := range all {
+		if location.Matches(in.Filter) {
+			location.Servers = cmp.Or(location.Servers, len(state.Pools[location.Key]))
+			out.Locations = append(out.Locations, location)
+		}
 	}
 	return out, nil
 }
@@ -57,12 +85,9 @@ func (p *ports) listLocations(ctx context.Context, in LocationsRequest) (Locatio
 // find returns the Location with exactly this name. Any other text is an error
 // that lists close matches: a guess could pick the wrong country.
 func (p *ports) find(ctx context.Context, name string) (store.Location, error) {
-	all, warning, err := p.provider(name).locations(ctx)
+	all, _, err := p.provider(name).locations(ctx)
 	if err != nil {
 		return store.Location{}, err
-	}
-	if len(all) == 0 && warning != "" {
-		return store.Location{}, errors.New(warning)
 	}
 	name = strings.TrimSpace(name)
 	for _, location := range all {

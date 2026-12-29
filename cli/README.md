@@ -65,8 +65,8 @@ registers again and its Ports reconnect.
 
 ### NordVPN
 
-You can also sign in to NordVPN, beside HMA or on its own. **So far that is all**:
-listing NordVPN's Locations and adding Ports there are not in this version yet.
+You can also sign in to NordVPN, beside HMA or on its own. **So far you can sign in and
+list its Locations**: adding Ports there is not in this version yet.
 
 ```bash
 pfarm login nordvpn                        # asks without showing it
@@ -78,7 +78,8 @@ token), which is 64 hex digits, or your NordLynx private key, 44 characters of b
 A token is used once, to ask NordVPN for the key and whether the subscription is still
 running, and is not stored. Only the key is, and it does not expire, so there is nothing
 to renew. A key is stored as it is, without any call to NordVPN. A sign-in that fails
-leaves the one before it in place.
+leaves the one before it in place. Plain `pfarm login` refuses a 64-digit token and sends
+it nowhere.
 
 ```bash
 pfarm logout nordvpn   # or: pfarm logout hma
@@ -95,6 +96,23 @@ If HMA refuses to renew the sign-in, for example because the subscription has en
 `pfarm ls` says so. Ports that are online stay online as long as HMA lets them. `pfarm`
 itself asks again only every 6 hours; `pfarm start all` tries at once, and so does
 `pfarm login` once you have a valid license.
+
+## Locations
+
+`pfarm locations` lists the Locations of every Provider you are signed in to, by country and
+city, so that what both sell in a country stands together. Those of NordVPN are named
+`nordvpn:`, then the country code and the city without accents, such as
+`nordvpn:vn-ho-chi-minh-city`; the others are HMA's. A filter works on both.
+
+```bash
+pfarm locations vn   # by country code, or the start of a country or city name
+```
+
+`(virtual)` behind a city means that its Servers stand in another country and only appear to
+be there (`"virtual": true` with `--json`). For NordVPN, `SERVERS` is the number of its
+Servers that take connections; for HMA see below. Each list is kept for 12 hours. While a
+Provider does not answer, its old list is shown with a warning. If there is no old list, you
+get a warning and the other Provider's Locations only.
 
 ## Add Ports
 
@@ -282,7 +300,8 @@ API stay local whatever you choose.
 
 `PFARM_STATE_DIR` chooses another one. It holds your Ports, the Servers they can use and your Device
 (`state.json`), your secrets (`secrets.json`), the sing-box processes that are running
-(`processes.json`), the Location list and sing-box.
+(`processes.json`), the Location lists (`locations.json` of HMA, `nordvpn-servers.json` of
+NordVPN; both public and safe to delete) and sing-box.
 
 **The secrets are not encrypted.** `secrets.json` holds your license key, the Device
 password, a sign-in token, your NordLynx private key and the proxy password, protected only by file permissions
