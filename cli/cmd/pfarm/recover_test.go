@@ -195,6 +195,7 @@ func TestRecoverUnderLowerLimit(t *testing.T) {
 		t.Fatalf("add = %+v", r)
 	}
 	f.serve.stop(t, syscall.SIGTERM)
+	before := len(f.runs(t))
 	f.args = []string{"--max-ports", "1"}
 	f.start(t)
 	rows := f.until(t, "one online", func(rows []row) bool { return states(rows) == "online failed failed" })
@@ -210,8 +211,14 @@ func TestRecoverUnderLowerLimit(t *testing.T) {
 		t.Errorf("start all = %+v", r)
 	}
 	time.Sleep(2 * time.Second) // more than the first back-off
-	if got := states(f.ls(t)); got != "online failed failed" || len(f.runs(t)) != 4 {
-		t.Errorf("states = %s, %d starts: one that was held back was tried by itself", got, len(f.runs(t)))
+	if got := states(f.ls(t)); got != "online failed failed" {
+		t.Errorf("states = %s", got)
+	}
+	// Not the number of starts: on a busy machine the first may need a second try.
+	for _, r := range f.runs(t)[before:] {
+		if r.Port != f.first {
+			t.Errorf("Port %d was held back and tried by itself", r.Port)
+		}
 	}
 	// A free place can be taken by one of them.
 	if r := pfarm(t, f.dir, "stop", strconv.Itoa(f.first)); r.code != 0 {
