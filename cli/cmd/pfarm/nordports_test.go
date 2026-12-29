@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -134,8 +136,19 @@ func TestNordPorts(t *testing.T) {
 		t.Errorf("%d processes after serve", n)
 	}
 	f.wantKeyHidden(t)
+	// Nor is NordVPN's list needed for that.
+	if err := os.Remove(filepath.Join(f.dir, "nordvpn-servers.json")); err != nil {
+		t.Fatal(err)
+	}
+	nord.setDown(true)
+	nord.take()
+	started := len(f.runs(t))
 	f.start(t)
 	f.until(t, "as before", func(rows []row) bool { return slices.Equal(rows, before) })
+	if calls := nord.take(); len(calls) != 0 {
+		t.Errorf("calls = %v", calls)
+	}
+	wantSpacing(t, f.runs(t)[started:])
 	key, _ := readJSON(t, filepath.Join(f.dir, "state.json"))["nordKey"].(map[string]any)
 	if key["proven"] != true || key["attempts"] != nil {
 		t.Errorf("key = %v", key)
@@ -207,10 +220,17 @@ func TestNordKeyLockout(t *testing.T) {
 	if len(runs) != 4 || len(f.running(t)) != 1 {
 		t.Errorf("%d runs, running %v", len(runs), f.running(t))
 	}
+	// So does rotate, on another Server.
+	wantFailure(t, pfarm(t, f.dir, "rotate", number(1)), "was moved to another Server but is not online there: no connection within 30 s: no traffic passes through the tunnel; "+locked)
+	runs = f.nordRuns(t)
+	held := func(r run) bool { return r.Port == f.first+1 && r.Server == runs[len(runs)-1].Server }
+	if len(runs) != 5 || runs[4].Port != f.first+1 || slices.ContainsFunc(runs[:4], held) || states(f.ls(t)) != "failed failed online" {
+		t.Errorf("%d runs, the last one %+v; %+v", len(runs), runs[len(runs)-1], f.ls(t))
+	}
 	if r := loginNord(t, f.dir, nordKey); r.code != 0 {
 		t.Fatalf("login = %+v", r)
 	}
-	f.until(t, "locked again", func(rows []row) bool { return len(f.nordRuns(t)) == 5 && states(rows) == "failed failed online" })
+	f.until(t, "locked again", func(rows []row) bool { return len(f.nordRuns(t)) == 6 && states(rows) == "failed failed online" })
 
 	// A sing-box that quotes the key and ends has cost the attempt too.
 	for _, s := range hcmcServers {
@@ -222,7 +242,7 @@ func TestNordKeyLockout(t *testing.T) {
 		t.Errorf("start = %+v", r)
 	}
 	f.wantKeyHidden(t, r.stderr, pfarm(t, f.dir, "ls").stdout)
-	if n := len(f.nordRuns(t)); n != 6 {
+	if n := len(f.nordRuns(t)); n != 7 {
 		t.Errorf("%d runs", n)
 	}
 
@@ -236,4 +256,73 @@ func TestNordKeyLockout(t *testing.T) {
 		t.Errorf("%v attempts on file", attempts())
 	}
 	f.wantKeyHidden(t)
+}
+
+func TestNordRotate(t *testing.T) {
+	t.Parallel()
+	f, nord := newNordFarm(t, "20")
+	first, second, third := strconv.Itoa(f.first), strconv.Itoa(f.first+1), strconv.Itoa(f.first+2)
+	exit := func(server, ip string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.exits[server] = ip
+	}
+	starts := func(want int) {
+		t.Helper()
+		if n := len(f.nordRuns(t)); n != want {
+			t.Errorf("%d starts, want %d", n, want)
+		}
+	}
+	rotated := func(want string, args ...string) {
+		t.Helper()
+		if got := ok(t, f, append([]string{"rotate", first}, args...)...); got != "Port "+first+" is online in "+want+"\n" {
+			t.Errorf("rotate = %q, want %q", got, want)
+		}
+	}
+	ok(t, f, "add", hanoi)
+	nord.take()
+	rotated(hanoi + ", Exit IP 192.0.2.3 (was 192.0.2.1)")
+
+	// Another Server with the same Exit IP is no success, and is not tried again; the
+	// same Server with another one is.
+	exit(hanoiServers[0], "192.0.2.3")
+	wantFailure(t, pfarm(t, f.dir, "rotate", first), "is online on another Server, but its Exit IP is still 192.0.2.3")
+	starts(3)
+	exit(hanoiServers[1], "192.0.2.50")
+	rotated(hanoi + ", Exit IP 192.0.2.50 (was 192.0.2.3)")
+
+	// The Location is full: only --same-country leaves it, without a request.
+	exit(hanoiServers[0], "192.0.2.51")
+	ok(t, f, "add", hanoi)
+	wantFailure(t, pfarm(t, f.dir, "rotate", first), hanoi+" has no other free Server at the moment; Port "+first+" is left as it is")
+	starts(5)
+	rotated(hcmc+", Exit IP 198.51.100.45 (was 192.0.2.50)", "--same-country")
+	if calls := nord.take(); len(calls) != 0 {
+		t.Errorf("calls = %v", calls)
+	}
+
+	// The new Server is dead: the Port leaves it for the one that worked last.
+	f.script(t, hcmcServers[1], "silent")
+	wantFailure(t, pfarm(t, f.dir, "rotate", first), "is not online there: no connection within 30 s")
+	f.until(t, "failed over", func(rows []row) bool { return rows[0].State == "online" && rows[0].ExitIP == hcmcServers[0] })
+
+	// The list is old and NordVPN is down: a rotation asks once, for all it does.
+	ok(t, f, "add", brazil)
+	list := filepath.Join(f.dir, "nordvpn-servers.json")
+	data, err := os.ReadFile(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(list, regexp.MustCompile(`"fetchedAt":\d+`).ReplaceAll(data, []byte(`"fetchedAt":1`)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nord.setDown(true)
+	wantFailure(t, pfarm(t, f.dir, "rotate", third, "--same-country"), "is the only Location of its country; Port "+third+" is left as it is")
+	ok(t, f, "rotate", second) // to the Server that the first Port left
+	if calls := nord.take(); !slices.Equal(calls, []string{"/v1/servers"}) {
+		t.Errorf("calls = %v", calls)
+	}
+	if rows := f.ls(t); states(rows) != "online online online" || rows[0].Location != hcmc || rows[1].Location != hanoi {
+		t.Errorf("rows = %+v", rows)
+	}
 }

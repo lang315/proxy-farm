@@ -116,7 +116,8 @@ func Best(known []store.Server, now time.Time, allowed func(ip string) bool) (ip
 	return best.IP, best.IP != ""
 }
 
-// Health is what serve knows about Servers and forgets when it ends.
+// Health is what serve knows about the Servers of one Provider and forgets when it
+// ends.
 type Health struct {
 	dead     map[string]time.Time
 	failed   map[int]time.Time // by Port number

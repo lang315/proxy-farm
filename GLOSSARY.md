@@ -15,11 +15,11 @@ The TCP number a **Port** listens on, such as 31001. In the CLI it is also how a
 _Avoid_: Port (when only the number is meant)
 
 **Exit IP**:
-The public address that websites see for traffic sent through a **Port**.
+The public address that websites see for traffic sent through a **Port**. With HMA it belongs to the **Server**; NordVPN gives one to each connection, so it may change when a **Port** reconnects.
 _Avoid_: Proxy IP, public IP
 
 **Change IP**:
-Moving a **Port** to another **Server** of the same **Location** so that it gets a new **Exit IP**. The CLI command is `rotate`; only when the user asks for it may the **Port** go to another **Location** of the same country.
+Moving a **Port** to another **Server** of the same **Location** so that it gets a new **Exit IP**. The CLI command is `rotate`; only when the user asks for it may the **Port** go to another **Location** of the same country. It never goes to another **Provider**.
 _Avoid_: Reconnect, refresh
 
 ### VPN side
@@ -75,5 +75,5 @@ Moving a **Port** to another **Server** of the same **Location** because its own
 _Avoid_: Rotation, switch
 
 **Incident**:
-Several **Ports** dropping at almost the same time, which points at the network or the **Provider** and so marks no **Server** as dead.
+Several **Ports** of one **Provider** dropping at almost the same time, which points at the network or the **Provider** and so marks none of its **Servers** as dead. The **Ports** of another **Provider** are not concerned.
 _Avoid_: Outage, mass failure

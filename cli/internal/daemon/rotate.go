@@ -195,13 +195,13 @@ func (p *ports) move(ctx context.Context, number int, run *live, to *store.Locat
 // the Provider's order. Unlike free, which prefers the last one that worked, this goes
 // round the whole pool instead of back and forth between two.
 func (p *ports) nextServer(state store.State, port store.Port) (string, bool) {
-	now := time.Now()
+	now, health := time.Now(), p.healthOf(p.provider(port.LocationKey))
 	known := state.Pools[port.LocationKey]
 	own := slices.IndexFunc(known, func(s store.Server) bool { return s.IP == port.Server })
 	for i := range known {
 		ip := known[(own+1+i)%len(known)].IP
 		// Number 0: the Port's own Server is held too.
-		if !held(state.Ports, ip, 0) && !p.health.Dead(ip, now) && !pool.Refused(known, ip, now) {
+		if !held(state.Ports, ip, 0) && !health.Dead(ip, now) && !pool.Refused(known, ip, now) {
 			return ip, true
 		}
 	}

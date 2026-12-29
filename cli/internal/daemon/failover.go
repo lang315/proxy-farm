@@ -27,6 +27,15 @@ const (
 
 var errSameExitIP = errors.New("the Exit IP is the same")
 
+// healthOf keeps the Providers apart: an Incident of one says nothing about the
+// other's Servers.
+func (p *ports) healthOf(v provider) *pool.Health {
+	if v == p.nordvpn {
+		return p.nordHealth
+	}
+	return p.health
+}
+
 // held says whether a switched-on Port other than number has the Server.
 func held(all []store.Port, server string, number int) bool {
 	return slices.ContainsFunc(all, func(o store.Port) bool { return o.On && o.Number != number && o.Server == server })
@@ -35,16 +44,16 @@ func held(all []store.Port, server string, number int) bool {
 // free returns the best usable Server of a Location that no switched-on Port
 // other than number has. It needs account.mu.
 func (p *ports) free(state store.State, key string, number int) (string, bool) {
-	now := time.Now()
+	now, health := time.Now(), p.healthOf(p.provider(key))
 	return pool.Best(state.Pools[key], now, func(ip string) bool {
-		return !held(state.Ports, ip, number) && !p.health.Dead(ip, now)
+		return !held(state.Ports, ip, number) && !health.Dead(ip, now)
 	})
 }
 
 // usable needs account.mu.
 func (p *ports) usable(state store.State, port store.Port) bool {
 	now := time.Now()
-	return !p.health.Dead(port.Server, now) && !pool.Refused(state.Pools[port.LocationKey], port.Server, now)
+	return !p.healthOf(p.provider(port.LocationKey)).Dead(port.Server, now) && !pool.Refused(state.Pools[port.LocationKey], port.Server, now)
 }
 
 // choose returns the Server for the next connection of a Port: its own while
@@ -56,7 +65,7 @@ func (p *ports) choose(state store.State, port store.Port) (string, error) {
 	now := time.Now()
 	known := state.Pools[port.LocationKey]
 	own := !held(state.Ports, port.Server, port.Number)
-	if own && (p.health.Incident(now) || p.usable(state, port)) {
+	if own && (p.healthOf(p.provider(port.LocationKey)).Incident(now) || p.usable(state, port)) {
 		return port.Server, nil
 	}
 	if server, ok := p.free(state, port.LocationKey, port.Number); ok {
@@ -152,7 +161,7 @@ func (p *ports) connected(ctx context.Context, number int, l *live, exitIP strin
 		return err
 	}
 	l.online(exitIP)
-	p.health.Revive(p.port(number).Server)
+	p.healthOf(p.providerOf(number)).Revive(p.port(number).Server)
 	if err := p.change(number, func(port *store.Port, known []store.Server) []store.Server {
 		port.Proven = true
 		// The credentials are good, so those Servers do not want this Device.
@@ -184,22 +193,26 @@ func (p *ports) sameExitIP(number int, exitIP string) error {
 func (p *ports) judge(number int, l *live, err error) {
 	now := time.Now()
 	port, dropped := p.port(number), l.state == stateOnline
+	v := p.provider(port.LocationKey)
+	health := p.healthOf(v)
 	l.stuck = false
 	switch {
 	case errors.Is(err, errRefused):
 		// provider.refused has judged it. It does not start an Incident: the network
 		// works if the Server can refuse.
 	case errors.Is(err, errSameExitIP):
-		if !p.health.Incident(now) {
-			p.health.Bury(port.Server, now)
+		if !health.Incident(now) {
+			health.Bury(port.Server, now)
 		}
 	case errors.Is(err, errTimeout), errors.Is(err, errDropped), errors.Is(err, engine.ErrNoTraffic):
-		if p.health.Failed(number, now) {
-			log.Printf("Port %d failed together with others: no Port moves for now", number)
+		if health.Failed(number, now) {
+			log.Printf("Port %d failed together with others: no Port of their Provider moves for now", number)
 			// Nor does it count for the first Port to fail: during an outage the
 			// retries come in waves, and one Port could lead two of them.
-			for _, l := range p.live {
-				l.misses = 0
+			for other, l := range p.live {
+				if p.providerOf(other) == v {
+					l.misses = 0
+				}
 			}
 			return
 		}
@@ -219,7 +232,7 @@ func (p *ports) judge(number int, l *live, err error) {
 			return
 		}
 		l.misses = 0
-		p.health.Bury(port.Server, now)
+		health.Bury(port.Server, now)
 	default:
 		l.stuck = true
 	}
@@ -257,7 +270,7 @@ func (p *ports) outlook(number int, why string) (_ string, failed bool) {
 		return err.Error() + "; the Port goes on when there is one", true
 	case server != port.Server:
 		return why + "; another Server is next", false
-	case !p.health.Incident(time.Now()) && !p.usable(state, port):
+	case !p.healthOf(p.provider(port.LocationKey)).Incident(time.Now()) && !p.usable(state, port):
 		return why + "; no other usable Server is free, so the same one is next", false
 	}
 	return why, false

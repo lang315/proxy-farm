@@ -105,8 +105,8 @@ not after a restart either. Check that
 - the subscription is still running,
 - your network lets WireGuard through (UDP port 51820).
 
-Then allow **one** more attempt with `pfarm start <port number>` (with `all` it is one too), or
-with `pfarm login nordvpn`. If it works, the other Ports follow by themselves. `pfarm add`
+Then allow **one** more attempt with `pfarm start <port number>` (with `all` it is one too),
+`pfarm rotate <port number>` or `pfarm login nordvpn`. If it works, the other Ports follow by themselves. `pfarm add`
 does not allow one. Another key starts with 3 attempts of its own.
 
 Every attempt counts for which sing-box was started: also one that you stop, one that
@@ -135,7 +135,8 @@ pfarm locations vn   # by country code, or the start of a country or city name
 `(virtual)` behind a city means that its Servers stand in another country and only appear to
 be there (`"virtual": true` with `--json`). For NordVPN, `SERVERS` is the number of its
 Servers that take connections; for HMA see below. Each list is kept for 12 hours. While a
-Provider does not answer, its old list is shown with a warning. If there is no old list, you
+Provider does not answer, its old list is shown with a warning, for NordVPN for an hour
+before it is asked again. If there is no old list, you
 get a warning and the other Provider's Locations only.
 
 ## Add Ports
@@ -184,20 +185,27 @@ another one for each connection, which is normal). It moves to another
 Server of the same Location, never to another Location, when its own
 
 - does not answer: two attempts in a row, or one if the Port was never online on it. That
-  Server is left out for 2 hours. This counts only while another Port is online, which
-  shows that your network works, or if no other Port is trying to connect.
-- refuses the credentials (HMA only; NordVPN's do not answer then). That Server is left out for 7 days, or until `pfarm` gets new
-  credentials. If the Device password may be the reason, `pfarm` gets a new one first, at
-  most every 6 hours, and does not hold it against the Server.
+  Server is left out for 2 hours. This counts only while another Port of the same Provider
+  is online, which shows that your network and the Provider work, or if no other Port of
+  that Provider is trying to connect.
+- refuses the credentials (HMA only; NordVPN's do not answer then). That Server is left out
+  for 7 days, or until `pfarm` gets new credentials. If the Device password may be the
+  reason, `pfarm` gets a new one first, at most every 6 hours, and does not hold it against
+  the Server.
 - gives it the exit IP that another Port already has.
 
-When several Ports lose their connection within 15 seconds, the network is the likely
-cause, so they all stay where they are until 2 minutes have passed without another
-failure. While no Port is online they also stay, however long the outage lasts, and come
-back with the same exit IPs. The price: if all your Ports are down because their Servers
-really are dead, each keeps trying its own Server until one Port is online or you run
-`pfarm rotate <port number>`. A single Port has nothing to compare with, so a long network
-outage can move it.
+When several Ports of one Provider lose their connection within 15 seconds, the network or
+the Provider is the likely cause, so all Ports of that Provider stay where they are until 2
+minutes have passed without another failure. While none of them is online they also stay,
+however long the outage lasts, and come back on the same Servers. The price: if all Ports of
+a Provider are down because their Servers really are dead, each keeps trying its own Server
+until one of them is online or you run `pfarm rotate <port number>`. A Provider's only Port
+has nothing to compare with, so a long network outage can move it.
+
+An outage of one Provider moves no Port of the other. They do share the limit on
+connection attempts, and at most 3 Ports connect at a time, so a Port may wait up to a few
+minutes for its turn while many Ports of the other Provider get no answer, above all right
+after `pfarm serve` starts.
 
 If no other Server is free, a Port whose Server does not answer keeps trying it. If every
 free Server refuses the credentials, `ls` shows the Port as `failed`: it makes no attempts,
@@ -247,7 +255,7 @@ turn. It returns once the new exit IP is confirmed and prints the old and the ne
 `--json` prints them as `oldExitIp` and `exitIp`. The Port keeps its number. It takes one
 Port at a time, not `all`, and the Port must be switched on.
 
-If there is no other free Server, `pfarm` asks HMA for new ones once. If there is still
+If there is no other free Server, `pfarm` looks for new ones once. If there is still
 none, or if HMA has refused to renew the sign-in and still does, the Port keeps its
 connection and the command fails. The command also exits with
 code 1, saying why, if the Port does not come up on its new Server (it then keeps
@@ -265,8 +273,8 @@ pfarm rotate 31001 --same-country
 ```
 
 The Port then moves to the next Location of the same country that has a free Server, and
-stays there; `ls` shows where it is. It never leaves the country. `pfarm` asks HMA about at
-most 3 other Locations each time, and if none has a free Server, the Port keeps its
+stays there; `ls` shows where it is. It never leaves the country or its Provider. `pfarm`
+tries at most 3 other Locations each time, and if none has a free Server, the Port keeps its
 connection and the command fails.
 
 To change the IP every 30 minutes, add this with `crontab -e`, as the user that runs
@@ -278,6 +286,28 @@ To change the IP every 30 minutes, add this with `crontab -e`, as the user that 
 
 Cron has almost no environment: if you set `PFARM_STATE_DIR` or `XDG_STATE_HOME` for
 `serve`, set it in the crontab too.
+
+## What differs between HMA and NordVPN
+
+Every command works the same on the Ports of both, and a Port never changes its Provider.
+
+| | HMA | NordVPN |
+|---|---|---|
+| Location names | `us-ny-new-york` | `nordvpn:us-new-york` |
+| Ports switched on | up to `--max-ports` | the same, but never more than 6 |
+| Servers of a Location | the few that HMA names, asked again every 10 minutes | the 100 least loaded ones, from a list that is fetched every 12 hours at most |
+| Exit IP | belongs to the Server: the same after a reconnect | belongs to the connection: another one after a reconnect is normal, and two Servers may give the same one |
+| An attempt ends without a connection after | 90 seconds | 30 seconds |
+| Wrong credentials | the Server refuses them, `pfarm` gets new ones by itself | the Server is silent; a key that has never worked is [stopped after 3 attempts](#if-the-nordlynx-key-does-not-work) |
+| Sign-in | renewed by `pfarm serve` | does not expire |
+
+So `pfarm rotate` on a NordVPN Port always moves it to another Server, but can still fail
+with `its Exit IP is still ...`. It does not try a second time by itself, so run it again.
+After a stopped key it allows one attempt, as `pfarm start` does. If two Ports get the same
+exit IP, the later one moves on.
+
+If a Server disappears from NordVPN's list, the Port that has it goes on using it, and also
+reconnects to it after a restart.
 
 ## Use the proxies from other machines
 

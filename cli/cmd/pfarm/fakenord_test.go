@@ -81,6 +81,12 @@ func (f *fakeNord) set(status int, vpnEnd string) {
 	f.status, f.vpnEnd = status, vpnEnd
 }
 
+func (f *fakeNord) setDown(down bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.down = down
+}
+
 func (f *fakeNord) take() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -337,9 +343,7 @@ func TestNordLocations(t *testing.T) {
 	}
 
 	// NordVPN fails without a list: HMA's is shown.
-	nord.mu.Lock()
-	nord.down = true
-	nord.mu.Unlock()
+	nord.setDown(true)
 	if err := os.Remove(cache); err != nil {
 		t.Fatal(err)
 	}

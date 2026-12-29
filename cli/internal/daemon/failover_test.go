@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -43,13 +44,20 @@ func newNetwork(t *testing.T, ports, servers int) *network {
 	return &network{testPorts(t, state), map[string]error{}, map[string]string{}, map[int]context.CancelCauseFunc{}, map[int][]string{}, 0, map[int]string{}}
 }
 
-// run starts a Port. A connection that gets no answer fails after 90 s.
+// run starts a Port. A connection that gets no answer fails after 90 s, or with
+// errNoTunnel after 30.
 func (n *network) run(number int) *live {
 	return n.begin(number, func(ctx context.Context, l *live) error {
 		port, err := n.place(ctx, number)
 		if err != nil {
 			return err
 		}
+		release, err := n.starts.Slot(ctx)
+		if err != nil {
+			return err
+		}
+		release = sync.OnceFunc(release)
+		defer release()
 		if err := n.starts.Wait(ctx); err != nil {
 			return err
 		}
@@ -66,6 +74,8 @@ func (n *network) run(number int) *live {
 		})
 		if errors.Is(err, errTimeout) {
 			time.Sleep(connectTimeout)
+		} else if errors.Is(err, errNoTunnel) {
+			time.Sleep(nordTimeout)
 		}
 		if err != nil {
 			return err
@@ -82,6 +92,7 @@ func (n *network) run(number int) *live {
 		if err := n.connected(ctx, number, l, exitIP); err != nil {
 			return err
 		}
+		release()
 		<-up.Done()
 		return context.Cause(up)
 	})

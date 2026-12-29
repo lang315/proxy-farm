@@ -109,7 +109,9 @@ type ports struct {
 	speed     time.Duration // divides the waits
 	starts    *pace.Starts
 	processes *engine.Registry
-	health    *pool.Health // guarded by account.mu
+	// health is of HMA's Servers and Ports, nordHealth of NordVPN's; see healthOf.
+	// Guarded by account.mu.
+	health, nordHealth *pool.Health
 	// fetch is account.fetchCredentials, or what a test puts in its place.
 	fetch func(ctx context.Context, needed func() bool) error
 
@@ -217,7 +219,7 @@ func newPorts(ctx context.Context, a *account, l *locations, bin, listen string,
 		fetch:    a.fetchCredentials,
 	}
 	nord := nordProvider{a, p, newNordList(a.dir, a.nord.Locations)}
-	p.hma, p.nordvpn = hmaProvider{a, p}, nord
+	p.hma, p.nordvpn, p.nordHealth = hmaProvider{a, p}, nord, pool.NewHealth()
 	a.renewed, a.nordRenewed = p.renewed, nord.keyEntered
 	if o.ExitIPServices != nil {
 		p.services = o.ExitIPServices

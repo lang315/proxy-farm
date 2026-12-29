@@ -26,10 +26,11 @@ func testKey(b string) string {
 type nordNet struct {
 	*ports
 	nord    nordProvider
-	works   bool  // whether a tunnel gets an answer
-	starts  []int // the Port number of each process start
-	flying  int   // processes without a tunnel
-	most    int   // the highest flying
+	works   bool     // whether a tunnel gets an answer
+	starts  []int    // the Port number of each process start
+	servers []string // and its Server
+	flying  int      // processes without a tunnel
+	most    int      // the highest flying
 	drops   map[int]context.CancelFunc
 	pretend error // instead of a process
 }
@@ -97,7 +98,7 @@ func (n *nordNet) run(t *testing.T, numbers ...int) {
 				if err != nil {
 					return
 				}
-				n.starts = append(n.starts, number)
+				n.starts, n.servers = append(n.starts, number), append(n.servers, port.Server)
 				n.flying++
 				n.most = max(n.most, n.flying)
 				// On disk already, whatever happens to serve now.
@@ -295,12 +296,20 @@ func TestProvenKey(t *testing.T) {
 				drop()
 			}
 		})
-		time.Sleep(12 * time.Hour)
+		started := func() (starts int) { n.set(func() { starts = len(n.starts) }); return starts }
+		time.Sleep(time.Hour)
+		first := started() - 6
+		time.Sleep(5 * time.Hour)
+		before := started()
+		time.Sleep(6 * time.Hour)
 		synctest.Wait()
+		// The back-off is 24 to 30 minutes by then, and an attempt takes 30 s.
+		last := float64(started()-before) / 6 / 6
+		t.Logf("12 h without an answer: %d attempts of 6 Ports, %d in the first hour, then %.2f an hour for each Port", started()-6, first, last)
+		if last < 1.9 || last > 2.5 || first > 6*8 {
+			t.Errorf("%d attempts in the first hour, %.2f an hour for each Port at the end", first, last)
+		}
 		n.set(func() {
-			if len(n.starts) < 6*20 {
-				t.Errorf("only %d starts in an outage", len(n.starts))
-			}
 			if err := n.nord.held(); err != nil {
 				t.Errorf("held = %v", err)
 			}
@@ -338,6 +347,12 @@ func TestLockoutOfOnePort(t *testing.T) {
 		n.wantStarts(t, "first", 1, stateRetrying, "no connection within 30 s")
 		time.Sleep(10 * time.Minute)
 		n.wantStarts(t, "third", 3, stateFailed, "no connection within 30 s: no traffic passes through the tunnel; "+locked)
+		// It has left each Server that did not answer, which gave it no more attempts.
+		n.set(func() {
+			if want := []string{"192.0.2.1", "192.0.2.2", "192.0.2.3"}; !slices.Equal(n.servers, want) {
+				t.Errorf("Servers = %v, want %v", n.servers, want)
+			}
+		})
 		_, ended, err := n.signOut(NordVPN)
 		if err != nil || wait(t.Context(), ended) != nil {
 			t.Fatal(err)

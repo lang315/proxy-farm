@@ -15,6 +15,10 @@ import (
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
+// How long an old list does before Nord is asked again, once it has not given a new
+// one. Otherwise rediscover would ask every 10 minutes, as an old list is no failure.
+const nordListPause = time.Hour
+
 // nordCache is nordvpn-servers.json: public data, safe to delete.
 type nordCache struct {
 	FetchedAt int64              `json:"fetchedAt"` // Unix ms
@@ -29,16 +33,19 @@ type nordList struct {
 	// does not wait, and so that synctest sees the wait.
 	turn chan struct{}
 	// failures and err let those who waited for a fetch that failed share its
-	// outcome instead of asking Nord again. err belongs to the holder of turn.
+	// outcome instead of asking Nord again. err, and when it was, belong to the holder
+	// of turn.
 	failures atomic.Int64
 	err      error
+	failedAt time.Time
 }
 
 func newNordList(dir string, fetch func(context.Context) ([]nordvpn.Location, error)) *nordList {
 	return &nordList{path: filepath.Join(dir, "nordvpn-servers.json"), fetch: fetch, turn: make(chan struct{}, 1)}
 }
 
-// all returns every Location, from the cache while it is younger than 12 h.
+// all returns every Location, from the cache while it is younger than 12 h, and
+// for another hour each time that Nord does not answer.
 func (n *nordList) all(ctx context.Context) ([]nordvpn.Location, string, error) {
 	failures := n.failures.Load()
 	select {
@@ -58,7 +65,9 @@ func (n *nordList) all(ctx context.Context) ([]nordvpn.Location, string, error) 
 		return cache.Locations, "", nil
 	}
 	err := n.err
-	if n.failures.Load() == failures {
+	age := time.Since(n.failedAt)
+	paused := len(cache.Locations) > 0 && age >= 0 && age < nordListPause
+	if n.failures.Load() == failures && !paused {
 		var list []nordvpn.Location
 		if list, err = n.fetch(ctx); err == nil {
 			data, err := json.Marshal(nordCache{time.Now().UnixMilli(), list})
@@ -71,7 +80,7 @@ func (n *nordList) all(ctx context.Context) ([]nordvpn.Location, string, error) 
 			return list, "", nil
 		}
 		if ctx.Err() == nil { // not because this caller gave up
-			n.err = err
+			n.err, n.failedAt = err, time.Now().Round(0) // this clock goes on while a laptop sleeps
 			n.failures.Add(1)
 		}
 		log.Printf("cannot refresh NordVPN's Location list: %v", err)
