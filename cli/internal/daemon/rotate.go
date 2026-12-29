@@ -10,12 +10,24 @@ import (
 	"slices"
 	"time"
 
+	"github.com/lang315/proxy-farm/cli/internal/hma"
 	"github.com/lang315/proxy-farm/cli/internal/pool"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
+// How many other Locations one rotation may ask HMA about. The HMA app asks about
+// one when it connects, and nobody may sweep the map.
+const maxOtherLocations = 3
+
 // The old Exit IP of a Port that was online when no lookup service answered.
 const unknownExitIP = "unknown"
+
+// RotateRequest names one Port. With SameCountry it may leave its Location, but
+// only if no other Server is free there.
+type RotateRequest struct {
+	Number      int  `json:"port"`
+	SameCountry bool `json:"sameCountry"`
+}
 
 // RotateResult is the Port after a rotation. OldExitIP is empty if the Port was
 // never online before, and "unknown" if no lookup service had answered then.
@@ -27,7 +39,7 @@ type RotateResult struct {
 // rotate moves a Port to another Server and waits for the first attempt on it.
 // The running connection is left alone until a new Server is at hand. Once
 // moved, the Port no longer depends on ctx.
-func (p *ports) rotate(ctx context.Context, in Selection) (RotateResult, error) {
+func (p *ports) rotate(ctx context.Context, in RotateRequest) (RotateResult, error) {
 	number := in.Number
 	port, run, err := p.beginRotate(number)
 	if err != nil {
@@ -41,16 +53,35 @@ func (p *ports) rotate(ctx context.Context, in Selection) (RotateResult, error) 
 	}
 
 	var undiscovered error
-	r, old, found, err := p.move(ctx, number, run)
+	r, old, found, err := p.move(ctx, number, run, nil)
 	if err == nil && !found {
 		undiscovered = p.discover(ctx, []string{port.LocationKey})[port.LocationKey]
-		r, old, found, err = p.move(ctx, number, run)
+		r, old, found, err = p.move(ctx, number, run, nil)
+	}
+	full := port.Location + " has no other free Server at the moment"
+	if err == nil && !found && in.SameCountry && undiscovered == nil {
+		var others []hma.Location
+		if others, err = p.sameCountry(ctx, port.LocationKey); err != nil {
+			return RotateResult{}, fmt.Errorf("Port %d is left as it is: %w", number, err)
+		}
+		if len(others) == 0 {
+			full += " and is the only Location of its country"
+		}
+		for _, other := range others {
+			if undiscovered = p.discover(ctx, []string{other.Key})[other.Key]; undiscovered != nil {
+				break
+			}
+			if r, old, found, err = p.move(ctx, number, run, &other); err != nil || found {
+				break
+			}
+			full += ", nor has " + other.Name
+		}
 	}
 	if err != nil {
 		return RotateResult{}, err
 	}
 	if !found {
-		why := fmt.Sprintf("%s has no other free Server at the moment; Port %d is left as it is", port.Location, number)
+		why := fmt.Sprintf("%s; Port %d is left as it is", full, number)
 		if undiscovered != nil {
 			why += fmt.Sprintf(" (cannot look for new ones: %v)", undiscovered)
 		}
@@ -101,10 +132,31 @@ func (p *ports) beginRotate(number int) (store.Port, *live, error) {
 	return port, l, nil
 }
 
-// move replaces run with one on the next free usable Server, if there is one.
+// sameCountry returns the next few Locations of the country after the one with
+// this key, in the order of the list, so that rotations go round the country.
+func (p *ports) sameCountry(ctx context.Context, key string) ([]hma.Location, error) {
+	all, _, err := p.locations.all(ctx)
+	if err != nil {
+		return nil, err
+	}
+	own := slices.IndexFunc(all, func(l hma.Location) bool { return l.Key == key })
+	if own < 0 {
+		return nil, errors.New("HMA no longer lists its Location")
+	}
+	var others []hma.Location
+	for _, l := range slices.Concat(all[own+1:], all[:own]) {
+		if l.CountryCode == all[own].CountryCode && len(others) < maxOtherLocations {
+			others = append(others, l)
+		}
+	}
+	return others, nil
+}
+
+// move replaces run with one on the next free usable Server, if there is one, of
+// the Port's Location or of another one.
 // One hold of account.mu covers the choice and the change, so no other Port can
 // take the Server, and a stop or rm since beginRotate wins.
-func (p *ports) move(ctx context.Context, number int, run *live) (_ started, old string, found bool, _ error) {
+func (p *ports) move(ctx context.Context, number int, run *live, to *hma.Location) (_ started, old string, found bool, _ error) {
 	p.account.mu.Lock()
 	defer p.account.mu.Unlock()
 	if err := cmp.Or(ctx.Err(), p.ready()); err != nil {
@@ -114,12 +166,16 @@ func (p *ports) move(ctx context.Context, number int, run *live) (_ started, old
 		return started{}, "", false, fmt.Errorf("Port %d was stopped, started or removed meanwhile; it was not rotated", number)
 	}
 	port := p.port(number)
+	if to != nil {
+		port.Location, port.LocationKey = to.Name, to.Key
+	}
 	server, found := p.nextServer(p.account.state, port)
 	if !found {
 		return started{}, "", false, nil
 	}
-	if err := p.change(number, func(port *store.Port, known []store.Server) []store.Server {
-		setServer(port, server)
+	if err := p.change(number, func(saved *store.Port, known []store.Server) []store.Server {
+		saved.Location, saved.LocationKey = port.Location, port.LocationKey
+		setServer(saved, server)
 		return known
 	}); err != nil {
 		return started{}, "", false, err

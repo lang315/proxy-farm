@@ -15,7 +15,7 @@ import (
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
-func rotate(dir string, number int, asJSON bool) error {
+func rotate(dir string, number int, sameCountry, asJSON bool) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	said := make(chan struct{})
 	go func() {
@@ -23,7 +23,7 @@ func rotate(dir string, number int, asJSON bool) error {
 		sayWaiting(ctx, dir, number)
 	}()
 	var result daemon.RotateResult
-	err := call(dir, "rotate", daemon.Selection{Number: number}, &result)
+	err := call(dir, "rotate", daemon.RotateRequest{Number: number, SameCountry: sameCountry}, &result)
 	cancel()
 	<-said
 	if err != nil {

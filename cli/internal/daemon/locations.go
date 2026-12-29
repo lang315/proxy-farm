@@ -20,8 +20,15 @@ type LocationsRequest struct {
 	Filter string `json:"filter"`
 }
 
+// Location is one Location of the list.
+type Location struct {
+	hma.Location
+	// Servers is the size of its Server pool; 0 if HMA was not asked about it yet.
+	Servers int `json:"servers,omitempty"`
+}
+
 type LocationsResult struct {
-	Locations []hma.Location `json:"locations"`
+	Locations []Location `json:"locations"`
 	// Warning says why the list is an old one; empty otherwise.
 	Warning string `json:"warning,omitempty"`
 }
@@ -46,10 +53,11 @@ func (l *locations) list(ctx context.Context, in LocationsRequest) (LocationsRes
 	if err != nil {
 		return LocationsResult{}, err
 	}
-	out := LocationsResult{Locations: []hma.Location{}, Warning: warning}
+	state, _ := l.account.snapshot()
+	out := LocationsResult{Locations: []Location{}, Warning: warning}
 	for _, location := range all {
 		if location.Matches(in.Filter) {
-			out.Locations = append(out.Locations, location)
+			out.Locations = append(out.Locations, Location{location, len(state.Pools[location.Key])})
 		}
 	}
 	return out, nil

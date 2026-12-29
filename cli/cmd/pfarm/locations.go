@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"text/tabwriter"
 
 	"github.com/lang315/proxy-farm/cli/internal/daemon"
@@ -21,9 +22,13 @@ func locations(dir, filter string, asJSON bool) error {
 		return json.NewEncoder(os.Stdout).Encode(result.Locations)
 	}
 	table := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "NAME\tCOUNTRY\tCITY")
+	fmt.Fprintln(table, "NAME\tCOUNTRY\tCITY\tSERVERS")
 	for _, l := range result.Locations {
-		fmt.Fprintf(table, "%s\t%s (%s)\t%s\n", l.Name, l.Country, l.CountryCode, l.City)
+		servers := "?"
+		if l.Servers > 0 {
+			servers = strconv.Itoa(l.Servers)
+		}
+		fmt.Fprintf(table, "%s\t%s (%s)\t%s\t%s\n", l.Name, l.Country, l.CountryCode, l.City, servers)
 	}
 	return table.Flush()
 }

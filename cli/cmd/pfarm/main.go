@@ -44,10 +44,11 @@ Commands:
                 switch Ports off; they stay in the list
   rm <port number>|all
                 switch Ports off and remove them
-  rotate <port number> [--json]
+  rotate <port number> [--same-country] [--json]
                 change the IP: move the Port to another Server of its Location
                 and print the old and new Exit IP; exit code 1 if the change is
-                not confirmed; with no other free Server the Port is left as is
+                not confirmed; with no other free Server the Port is left as is,
+                or with --same-country moves to another Location of the country
   export [--json] [--host <name or address>]
                 print socks5://user:password@host:port for every switched-on
                 Port, stopped ones left out; host is what serve listens on, or
@@ -55,7 +56,8 @@ Commands:
                 --host prints another one
   locations [--json] [filter]
                 list the Locations; filter by country code, or by the start of a
-                word of the country or city
+                word of the country or city; SERVERS is how many pfarm knows
+                there, "?" before the first Port
   login         sign in with an HMA license key, asked for or read from standard input
   logout        stop all Ports and delete the license key and credentials
   help          show this text
@@ -103,7 +105,7 @@ func run(args []string) error {
 	}
 	command := args[0]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
-	var asJSON bool
+	var asJSON, sameCountry bool
 	var singboxPath, argument, listen, host string
 	var count, maxPorts int
 	var selection daemon.Selection
@@ -123,6 +125,8 @@ func run(args []string) error {
 		flags.BoolVar(&asJSON, "json", false, "print JSON")
 		if command == "export" {
 			flags.StringVar(&host, "host", "", "")
+		} else if command == "rotate" {
+			flags.BoolVar(&sameCountry, "same-country", false, "")
 		}
 	default:
 		return errUsage
@@ -189,7 +193,7 @@ func run(args []string) error {
 	case "rm":
 		return halt(dir, "rm", "removed", selection)
 	case "rotate":
-		return rotate(dir, selection.Number, asJSON)
+		return rotate(dir, selection.Number, sameCountry, asJSON)
 	case "export":
 		return export(dir, host, asJSON)
 	}

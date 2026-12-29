@@ -19,7 +19,7 @@ The public address that websites see for traffic sent through a **Port**.
 _Avoid_: Proxy IP, public IP
 
 **Change IP**:
-Moving a **Port** to another **Server** of the same **Location** so that it gets a new **Exit IP**. The CLI command is `rotate`.
+Moving a **Port** to another **Server** of the same **Location** so that it gets a new **Exit IP**. The CLI command is `rotate`; only when the user asks for it may the **Port** go to another **Location** of the same country.
 _Avoid_: Reconnect, refresh
 
 ### VPN side

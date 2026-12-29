@@ -403,7 +403,7 @@ func TestRecheck(t *testing.T) {
 	all := Selection{All: true}
 	commands := func(what string, calls ...string) {
 		t.Helper()
-		if _, err := p.rotate(t.Context(), Selection{Number: 31001}); !isSignInError(errors.Unwrap(err)) {
+		if _, err := p.rotate(t.Context(), RotateRequest{Number: 31001}); !isSignInError(errors.Unwrap(err)) {
 			t.Errorf("%s: rotate: %v", what, err)
 		}
 		b.want(t, what+": rotate", calls...)
