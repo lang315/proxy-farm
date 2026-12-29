@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -90,10 +91,13 @@ func TestNordList(t *testing.T) {
 		if err := os.WriteFile(n.path, []byte(future), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		restart := func() { n = newNordList(dir, n.fetch) } // which reads the file
+		restart()
 		get("clock set back", 7, false)
 		if err := os.WriteFile(n.path, []byte("junk"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		restart()
 		get("junk", 8, false)
 
 		// One that gives up says nothing about Nord.
@@ -115,6 +119,36 @@ func TestNordList(t *testing.T) {
 			t.Errorf("cancelled = %v", err)
 		}
 		<-n.turn
+	})
+}
+
+// Without a file, a list lasts as long.
+func TestNordListNotSaved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls, down := 0, false
+		n := newNordList(filepath.Join(t.TempDir(), "missing"), func(context.Context) ([]nordvpn.Location, error) {
+			if calls++; down {
+				return nil, errNord
+			}
+			return []nordvpn.Location{{Location: store.Location{Name: "nordvpn:xx-a"}}}, nil
+		})
+		look := func(what string, d time.Duration, wantCalls int, wantWarning bool) {
+			t.Helper()
+			for range d / (10 * time.Minute) {
+				list, warning, err := n.all(t.Context())
+				if err != nil || len(list) != 1 || (warning != "") != wantWarning {
+					t.Fatalf("%s: %v, %q, %v", what, list, warning, err)
+				}
+				time.Sleep(10 * time.Minute)
+			}
+			if calls != wantCalls {
+				t.Errorf("%s: %d calls, want %d", what, calls, wantCalls)
+			}
+		}
+		look("young", locationsTTL, 1, false)
+		look("old", locationsTTL, 2, false)
+		down = true
+		look("old, Nord down", 3*nordListPause, 5, true)
 	})
 }
 
@@ -152,6 +186,9 @@ func TestRediscoverNord(t *testing.T) {
 		if err := os.Remove(n.nord.list.path); err != nil {
 			t.Fatal(err)
 		}
+		n.nord.list.turn <- struct{}{}
+		n.nord.list.cache = nordCache{}
+		<-n.nord.list.turn
 		in("Nord down, no list", 12*time.Hour, 3, 12)
 		n.wantStarts(t, "undisturbed", 2, stateOnline, "")
 		n.set(func() { down = false })

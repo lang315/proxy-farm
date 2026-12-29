@@ -28,8 +28,8 @@ func login(dir, provider string) error {
 		return err
 	}
 	// Refused here, before serve: it would go to HMA as a license key.
-	if command == "login" && nordvpn.IsToken(key) {
-		return errors.New("that is a Nord access token, not an HMA license key; to sign in to NordVPN run: pfarm login nordvpn")
+	if command == "login" && (nordvpn.IsToken(key) || nordvpn.IsKey(key)) {
+		return errors.New("that looks like a Nord access token or a NordLynx private key, not like an HMA license key, and was sent nowhere; to sign in to NordVPN run: pfarm login nordvpn")
 	}
 	if err := call(dir, command, daemon.LoginRequest{Key: key}, &struct{}{}); err != nil {
 		return err

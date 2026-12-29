@@ -24,7 +24,7 @@ func (p *ports) credentials(l *live) (device store.Device, secrets store.Secrets
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.signedIn() {
-		return device, secrets, errNotSignedIn
+		return device, secrets, errNotSignedInHMA
 	}
 	l.credentialsAt = a.state.Device.CredentialsAt
 	return *a.state.Device, a.secrets, nil

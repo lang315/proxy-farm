@@ -16,7 +16,18 @@ import (
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
-var errNotSignedIn = errors.New("not signed in; run: pfarm login")
+// notSignedIn says to which Provider, and how to change that. Each one is an
+// errNotSignedIn, which itself is for somebody who is signed in to none.
+type notSignedIn string
+
+func (e notSignedIn) Error() string      { return string(e) }
+func (notSignedIn) Is(target error) bool { return target == errNotSignedIn }
+
+var (
+	errNotSignedIn        error = notSignedIn("not signed in; run: pfarm login hma, or: pfarm login nordvpn")
+	errNotSignedInHMA     error = notSignedIn("not signed in to HMA; run: pfarm login hma")
+	errNotSignedInNordVPN error = notSignedIn("not signed in to NordVPN; run: pfarm login nordvpn")
+)
 
 // LoginRequest carries the license key, or for NordVPN the access token or
 // NordLynx key, to serve over the owner-only socket.
@@ -29,12 +40,10 @@ type account struct {
 	hma  *hma.Client
 	nord *nordvpn.Client // set by Run
 
-	// turn makes login, logout and renewing the sign-in take turns; it is held while
-	// HMA answers. Take it before mu.
-	turn sync.Mutex
-	// nordTurn does the same for NordVPN, so that neither waits for the other's
-	// service. Take it before turn.
-	nordTurn sync.Mutex
+	// turn makes login to HMA, logout of it and renewing the sign-in take turns; it
+	// is held while HMA answers. nordTurn does the same for NordVPN. Take either
+	// before mu, and never both: neither Provider waits for the other's service.
+	turn, nordTurn sync.Mutex
 
 	// mu guards everything in serve that changes: the fields below and the live
 	// Ports. It is never held while waiting for the network or a process. The

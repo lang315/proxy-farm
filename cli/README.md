@@ -78,8 +78,8 @@ token), which is 64 hex digits, or your NordLynx private key, 44 characters of b
 A token is used once, to ask NordVPN for the key and whether the subscription is still
 running, and is not stored. Only the key is, and it does not expire, so there is nothing
 to renew. A key is stored as it is, without any call to NordVPN. A sign-in that fails
-leaves the one before it in place. Plain `pfarm login` refuses a 64-digit token and sends
-it nowhere.
+leaves the one before it in place. Plain `pfarm login`, which is for HMA, refuses both the
+token and the key and sends them nowhere.
 
 ```bash
 pfarm logout nordvpn   # or: pfarm logout hma
@@ -106,8 +106,10 @@ not after a restart either. Check that
 - your network lets WireGuard through (UDP port 51820).
 
 Then allow **one** more attempt with `pfarm start <port number>` (with `all` it is one too),
-`pfarm rotate <port number>` or `pfarm login nordvpn`. If it works, the other Ports follow by themselves. `pfarm add`
-does not allow one. Another key starts with 3 attempts of its own.
+`pfarm rotate <port number>` or `pfarm login nordvpn`. If it works, the other Ports follow
+by themselves. `pfarm add` does not allow one, nor does a command that starts no Port, for
+example because no Server is free. Another key starts with 3 attempts of its own, and each
+key keeps its count when you change between them.
 
 Every attempt counts for which sing-box was started: also one that you stop, one that
 `pfarm serve` ends in the middle of, and one during a network outage, because `pfarm` cannot

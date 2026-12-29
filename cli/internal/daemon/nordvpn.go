@@ -18,8 +18,6 @@ import (
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
-var errNotSignedInNordVPN = fmt.Errorf("%w nordvpn", errNotSignedIn)
-
 // loginNordVPN takes an access token or the NordLynx key itself in in.Key and
 // keeps only the key. A sign-in that fails leaves the one before.
 func (a *account) loginNordVPN(ctx context.Context, in LoginRequest) (struct{}, error) {
@@ -74,8 +72,9 @@ func (nordProvider) problem() string        { return "" }
 func (nordProvider) denied() error          { return nil }
 func (nordProvider) upkeep(context.Context) {}
 
-// tryNow does not lift a lockout: add calls it too.
-func (nordProvider) tryNow() {}
+// Neither lifts a lockout, as no Port may come of it: that is the matter of allow.
+func (nordProvider) tryNow()                       {}
+func (nordProvider) recheck(context.Context) error { return nil }
 
 func (n nordProvider) locations(ctx context.Context) ([]store.Location, string, error) {
 	n.mu.Lock()

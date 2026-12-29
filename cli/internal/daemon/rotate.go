@@ -184,6 +184,7 @@ func (p *ports) move(ctx context.Context, number int, run *live, to *store.Locat
 	if run.state == stateOnline {
 		old = cmp.Or(run.exitIP, unknownExitIP)
 	}
+	p.provider(port.LocationKey).allow()
 	run.cancel()
 	r := p.launch(p.port(number))
 	r.live.was = old // for a rotation before this one is online

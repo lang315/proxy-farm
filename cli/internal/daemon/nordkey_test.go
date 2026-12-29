@@ -102,8 +102,8 @@ func (n *nordNet) run(t *testing.T, numbers ...int) {
 				n.flying++
 				n.most = max(n.most, n.flying)
 				// On disk already, whatever happens to serve now.
-				if s, err := store.Load(n.account.dir); err != nil || !s.NordKey.Proven && s.NordKey.Attempts < n.flying {
-					t.Errorf("start %d with %+v on disk, %v", len(n.starts), s.NordKey, err)
+				if k := n.saved(t); !k.Proven && k.Attempts < n.flying {
+					t.Errorf("start %d with %+v on disk", len(n.starts), k)
 				}
 			})
 			if err != nil {
@@ -137,6 +137,15 @@ func (n *nordNet) run(t *testing.T, numbers ...int) {
 			return errDropped
 		})
 	}
+}
+
+// saved is the record of the present key on disk. It needs account.mu.
+func (n *nordNet) saved(t *testing.T) store.NordKey {
+	s, err := store.Load(n.account.dir)
+	if err != nil {
+		t.Error(err)
+	}
+	return s.NordKeys[n.account.nordKeyID()]
 }
 
 func (n *nordNet) answer(works bool) { n.set(func() { n.works = works }) }
@@ -256,7 +265,7 @@ func TestKeyLockout(t *testing.T) {
 		n.recover()
 		time.Sleep(time.Hour)
 		n.wantStarts(t, "restart", 0, stateFailed, locked)
-		if k := n.state().NordKey; k.Attempts != unprovenAttempts || k.Proven {
+		if k := n.saved(t); k.Attempts != unprovenAttempts || k.Proven {
 			t.Errorf("key = %+v", k)
 		}
 		n.close()
@@ -287,9 +296,11 @@ func TestProvenKey(t *testing.T) {
 		n.run(t, 1, 2, 3, 4, 5, 6)
 		time.Sleep(time.Minute)
 		n.wantStarts(t, "good key", 6, stateOnline, "")
-		if s, err := store.Load(n.account.dir); err != nil || !s.NordKey.Proven || s.NordKey.Attempts != 0 || s.NordKey.ID == "" {
-			t.Errorf("saved %+v, %v", s.NordKey, err)
-		}
+		n.set(func() {
+			if k := n.saved(t); k != (store.NordKey{Proven: true}) {
+				t.Errorf("saved %+v", k)
+			}
+		})
 		n.answer(false)
 		n.set(func() {
 			for _, drop := range n.drops {
@@ -397,8 +408,8 @@ func TestWhatAnAttemptCosts(t *testing.T) {
 		n.pretend = errExited
 		n.run(t, 1)
 		time.Sleep(6 * time.Hour)
-		if k := attempts(n); k != 0 {
-			t.Errorf("%d attempts without a process", k)
+		if k := attempts(n); k != 0 || len(n.state().NordKeys) != 0 {
+			t.Errorf("%d attempts without a process; keys = %v", k, n.state().NordKeys)
 		}
 		if row := n.only(t); row.State != stateRetrying || row.LastError != errExited.Error() {
 			t.Errorf("row = %+v", row)
@@ -418,8 +429,8 @@ func TestWhatAnAttemptCosts(t *testing.T) {
 		n.run(t, 2)
 		time.Sleep(15 * time.Second)
 		n.close()
-		if s, err := store.Load(n.account.dir); err != nil || s.NordKey.Attempts != 2 {
-			t.Errorf("saved %+v, %v", s.NordKey, err)
+		if k := n.saved(t); k.Attempts != 2 {
+			t.Errorf("saved %+v", k)
 		}
 
 		// After a stop there is no new attempt.
@@ -451,15 +462,30 @@ func TestWhatAnAttemptCosts(t *testing.T) {
 			t.Fatal(err)
 		}
 		report(tunnelWorked)
-		n.set(func() {
-			if k := n.account.nordKey(); k.Proven || k.Attempts != 1 {
-				t.Errorf("the other key = %+v", k)
-			}
-		})
 		second(noTunnel)
 		second(tunnelWorked) // only the first counts
-		if k := n.state().NordKey; k.Proven || k.Attempts != 1 {
+		if k := n.saved(t); k != (store.NordKey{Attempts: 1}) {
 			t.Errorf("key = %+v", k)
+		}
+		n.login(t, testKey("a"))
+		if k := n.saved(t); k != (store.NordKey{Proven: true}) {
+			t.Errorf("the key before = %+v", k)
+		}
+
+		// Also one that gets its attempt back, whatever the present key has shown.
+		n.login(t, testKey("c"))
+		before := n.state()
+		_, report, err = n.nord.tunnel(n.state().Ports[0], l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(before.NordKeys) != 2 || len(n.state().NordKeys) != 3 {
+			t.Errorf("keys = %v, then %v: a copy of the state has changed", before.NordKeys, n.state().NordKeys)
+		}
+		n.login(t, testKey("a"))
+		report(unstarted)
+		if after := n.state(); !maps.Equal(after.NordKeys, before.NordKeys) {
+			t.Errorf("keys = %v, want %v", after.NordKeys, before.NordKeys)
 		}
 	})
 }
@@ -518,8 +544,7 @@ func TestKeyChangedMeanwhile(t *testing.T) {
 		t.Errorf("wait = %v, %v; settled %v", wait.Err(), delay, l.isSettled())
 	}
 	// Locked by now: that is an answer to the user.
-	n.account.state.NordKey = n.account.nordKey()
-	n.account.state.NordKey.Attempts = unprovenAttempts
+	n.account.state = n.account.withNordKey(n.account.nordKeyID(), store.NordKey{Attempts: unprovenAttempts})
 	wait, _ = n.failed(t.Context(), 1, l, errKeyBusy)
 	if wait.Err() != nil || !l.isSettled() || l.state != stateFailed || l.lastError != errKeyLocked.Error() {
 		t.Errorf("wait = %v; %+v", wait.Err(), l)
@@ -669,6 +694,156 @@ func TestNordServers(t *testing.T) {
 		}
 		if s := of(known); s.PublicKey != testKey("n") || len(known) != 101 {
 			t.Errorf("%d known, the Port's = %+v", len(known), s)
+		}
+	})
+}
+
+// Trying another key says nothing about the one before: neither its lockout nor its
+// proof is forgotten.
+func TestEachKeyHasItsRecord(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		n := newNordNet(t, 6)
+		n.run(t, 1, 2, 3, 4, 5, 6)
+		time.Sleep(time.Hour)
+		n.wantStarts(t, "a", 3, stateFailed, locked)
+		n.login(t, testKey("b"))
+		time.Sleep(time.Hour)
+		n.wantStarts(t, "b", 6, stateFailed, locked)
+		// Only what a sign-in allows.
+		n.login(t, testKey("a"))
+		time.Sleep(time.Hour)
+		n.wantStarts(t, "a again", 7, stateFailed, locked)
+		n.login(t, testKey("b"))
+		time.Sleep(time.Hour)
+		n.wantStarts(t, "b again", 8, stateFailed, locked)
+
+		n.answer(true)
+		n.login(t, testKey("a"))
+		time.Sleep(time.Minute)
+		n.wantStarts(t, "a works", 14, stateOnline, "")
+		// The Ports are online with a still; b is locked, and start has nothing to do.
+		n.set(func() {
+			n.account.secrets.NordLynxKey = testKey("b")
+			if k := n.account.nordKey(); k.Attempts != unprovenAttempts {
+				t.Errorf("b = %+v", k)
+			}
+		})
+		n.startAll(t, "start while online", "")
+		n.wantHeld(t, "start while online", errKeyLocked)
+		n.login(t, testKey("b"))
+		n.wantHeld(t, "b after a has worked", nil) // the sign-in allows one
+		n.close()
+		n = n.restart(t)
+		n.login(t, testKey("a"))
+		n.set(func() {
+			if k := n.account.nordKey(); !k.Proven {
+				t.Errorf("a has to prove itself again: %+v", k)
+			}
+		})
+		n.close()
+	})
+}
+
+// An attempt is allowed when a Port really sets out for it. Otherwise the next
+// serve would make it, without the user.
+func TestNothingAllowedInVain(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		n := newNordNet(t, 6)
+		n.nord.list.fetch = func(context.Context) ([]nordvpn.Location, error) { return nil, errNord }
+		n.run(t, 1, 2, 3, 4, 5, 6)
+		time.Sleep(time.Hour)
+		n.wantStarts(t, "bad key", 3, stateFailed, locked)
+		saved := n.state()
+		change := func(f func(s *store.State)) {
+			n.set(func() {
+				next := n.account.state
+				next.Ports, next.Pools = slices.Clone(saved.Ports), maps.Clone(saved.Pools)
+				f(&next)
+				if err := n.account.save(next); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+
+		// No Server but those that the Ports have.
+		change(func(s *store.State) { s.Pools[nordLocation] = s.Pools[nordLocation][:6] })
+		if _, err := n.rotate(t.Context(), RotateRequest{Number: 1}); err == nil || !strings.Contains(err.Error(), "no other free Server") {
+			t.Errorf("rotate = %v", err)
+		}
+		n.wantHeld(t, "rotate without a Server", errKeyLocked)
+
+		stopped := store.Port{Number: 7, Location: nordLocation, LocationKey: nordLocation, Server: saved.Ports[0].Server}
+		change(func(s *store.State) { s.Ports = append(s.Ports, stopped) })
+		if out, err := n.start(t.Context(), Selection{Number: 7}); err != nil || !strings.Contains(out[0].Problem, "the limit of 6") {
+			t.Errorf("start = %+v, %v", out, err)
+		}
+		n.wantHeld(t, "start beyond the limit", errKeyLocked)
+
+		change(func(s *store.State) {
+			s.Ports = append(s.Ports[:5], stopped)
+			s.Pools[nordLocation] = s.Pools[nordLocation][:5]
+		})
+		if out, err := n.start(t.Context(), Selection{Number: 7}); err != nil || !strings.Contains(out[0].Problem, "free Server") {
+			t.Errorf("start = %+v, %v", out, err)
+		}
+		n.wantHeld(t, "start without a Server", errKeyLocked)
+		change(func(*store.State) {})
+		n.close()
+		n = n.restart(t)
+		n.run(t, 1, 2, 3, 4, 5, 6)
+		time.Sleep(time.Hour)
+		n.wantStarts(t, "the next serve", 0, stateFailed, locked)
+
+		// A Port that does set out may, although it did not run before. Without a
+		// sing-box here, that costs nothing.
+		if _, err := n.stop(t.Context(), Selection{Number: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := n.start(t.Context(), Selection{Number: 1}); err != nil || strings.Contains(out[0].Problem, locked) {
+			t.Errorf("start = %+v, %v", out, err)
+		}
+		n.wantHeld(t, "start of a stopped Port", nil)
+		n.close()
+
+		n = n.restart(t)
+		n.set(func() {
+			n.account.state = n.account.withNordKey(n.account.nordKeyID(), store.NordKey{Attempts: unprovenAttempts})
+		})
+		n.run(t, 1)
+		synctest.Wait()
+		if out, err := n.rotate(t.Context(), RotateRequest{Number: 1}); err != nil || strings.Contains(out.Problem, locked) {
+			t.Errorf("rotate = %+v, %v", out, err)
+		}
+		n.wantHeld(t, "rotate", nil)
+		n.close()
+	})
+}
+
+// The lockout comes while a command waits: none of its Ports goes on by itself, also
+// one that had only failed when the command looked at it.
+func TestLockoutDuringCommand(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		n := newNordNet(t, 3)
+		defer n.close()
+		for number := range 3 { // so that Port 1 fails first
+			n.run(t, number+1)
+			time.Sleep(6 * time.Second)
+		}
+		var runs []started
+		n.set(func() {
+			for _, port := range n.account.state.Ports {
+				l := n.live[port.Number]
+				runs = append(runs, started{port, l, l.settled})
+			}
+		})
+		out, err := n.await(t.Context(), runs, "was added but failed")
+		if err != nil || len(out) != 3 {
+			t.Fatalf("await = %+v, %v", out, err)
+		}
+		for _, o := range out {
+			if o.State != stateFailed || !strings.Contains(o.Problem, locked) || strings.Contains(o.Problem, "keeps retrying") {
+				t.Errorf("outcome = %+v", o)
+			}
 		}
 	})
 }

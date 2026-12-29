@@ -155,7 +155,7 @@ func TestNordSignIn(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "secrets.json")); !os.IsNotExist(err) {
 		t.Errorf("secrets after failed logins: %v", err)
 	}
-	wantFailure(t, pfarm(t, dir, "locations"), "not signed in")
+	wantFailure(t, pfarm(t, dir, "locations"), "not signed in; run: pfarm login hma, or: pfarm login nordvpn")
 
 	nord.take()
 	nord.set(0, "2100-01-01 00:00:00")
@@ -172,7 +172,9 @@ func TestNordSignIn(t *testing.T) {
 	if got := names(t, pfarm(t, dir, "locations", "--json")); !slices.Equal(got, nordNames) {
 		t.Errorf("locations = %v", got)
 	}
-	wantFailure(t, pfarm(t, dir, "add", "us-or-portland"), "not signed in")
+	wantFailure(t, pfarm(t, dir, "add", "us-or-portland"), "not signed in to HMA; run: pfarm login hma")
+	wantFailure(t, pfarm(t, dir, "add", "vn-hanoi"), "nordvpn:vn-hanoi")
+	wantFailure(t, pfarm(t, dir, "logout", "hma"), "not signed in to HMA")
 
 	// A failed sign-in leaves this one. A key needs no call and replaces it.
 	nord.set(401, "")
@@ -264,10 +266,13 @@ func TestSignOutOfOneProvider(t *testing.T) {
 	if rows := f.ls(t); states(rows) != "stopped" {
 		t.Errorf("rows = %+v", rows)
 	}
-	wantFailure(t, pfarm(t, f.dir, "start", "all"), "not signed in; run: pfarm login")
+	wantFailure(t, pfarm(t, f.dir, "start", "all"), "not signed in to HMA; run: pfarm login hma")
 
 	// Signing in to HMA again keeps NordVPN's key, also after a restart.
 	f.serve.stop(t, syscall.SIGTERM)
+	if log := f.serve.stderr.String(); strings.Count(log, "signed out of NordVPN") != 1 || strings.Count(log, "signed out of HMA") != 1 {
+		t.Errorf("serve logged %s", log)
+	}
 	f.start(t)
 	if r := login(t, f.dir, licenseKey); r.code != 0 {
 		t.Fatalf("login = %+v", r)
@@ -283,11 +288,12 @@ func TestNordLocations(t *testing.T) {
 	t.Parallel()
 	nord := newFakeNord(t)
 	f := newFarm(t, "PFARM_TEST_NORDVPN_URL="+nord.url)
-	// A Nord token is no HMA license key: nothing is sent.
+	// Neither a Nord token nor a NordLynx key is an HMA license key: nothing is sent.
 	f.hma.take()
 	wantFailure(t, login(t, f.dir, nordToken), "pfarm login nordvpn")
+	wantFailure(t, login(t, f.dir, nordKey), "pfarm login nordvpn")
 	if calls := f.hma.take(); len(calls) != 0 {
-		t.Errorf("a token reached HMA: %+v", calls)
+		t.Errorf("that reached HMA: %+v", calls)
 	}
 	if r := loginNord(t, f.dir, nordKey); r.code != 0 {
 		t.Fatalf("login = %+v", r)
@@ -344,9 +350,11 @@ func TestNordLocations(t *testing.T) {
 
 	// NordVPN fails without a list: HMA's is shown.
 	nord.setDown(true)
+	f.serve.stop(t, syscall.SIGTERM) // it has the list in memory too
 	if err := os.Remove(cache); err != nil {
 		t.Fatal(err)
 	}
+	f.start(t)
 	r = pfarm(t, f.dir, "locations", "--json")
 	if !strings.Contains(r.stderr, "cannot list the Locations of NordVPN") || !slices.Equal(names(t, r), allNames) {
 		t.Errorf("NordVPN down = %+v", r)

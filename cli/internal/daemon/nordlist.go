@@ -32,6 +32,9 @@ type nordList struct {
 	// turn makes callers take turns. A channel, so that a caller who gives up
 	// does not wait, and so that synctest sees the wait.
 	turn chan struct{}
+	// cache is the latest list, from the file or in place of one that could not be
+	// written. It belongs to the holder of turn.
+	cache nordCache
 	// failures and err let those who waited for a fetch that failed share its
 	// outcome instead of asking Nord again. err, and when it was, belong to the holder
 	// of turn.
@@ -54,11 +57,13 @@ func (n *nordList) all(ctx context.Context) ([]nordvpn.Location, string, error) 
 	case <-ctx.Done():
 		return nil, "", ctx.Err()
 	}
-	var cache nordCache
-	// A missing or unreadable cache is only fetched again.
-	if data, err := os.ReadFile(n.path); err == nil && json.Unmarshal(data, &cache) != nil {
-		cache = nordCache{}
+	if len(n.cache.Locations) == 0 {
+		// A missing or unreadable file is only fetched again.
+		if data, err := os.ReadFile(n.path); err == nil && json.Unmarshal(data, &n.cache) != nil {
+			n.cache = nordCache{}
+		}
 	}
+	cache := n.cache
 	fetched := time.UnixMilli(cache.FetchedAt)
 	// A time in the future means the clock was set back: fetch again.
 	if age := time.Since(fetched); len(cache.Locations) > 0 && age >= 0 && age < locationsTTL {
@@ -70,7 +75,8 @@ func (n *nordList) all(ctx context.Context) ([]nordvpn.Location, string, error) 
 	if n.failures.Load() == failures && !paused {
 		var list []nordvpn.Location
 		if list, err = n.fetch(ctx); err == nil {
-			data, err := json.Marshal(nordCache{time.Now().UnixMilli(), list})
+			n.cache = nordCache{time.Now().UnixMilli(), list}
+			data, err := json.Marshal(n.cache)
 			if err == nil {
 				err = store.WriteFile(n.path, data)
 			}

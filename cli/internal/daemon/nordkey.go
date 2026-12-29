@@ -14,12 +14,12 @@ package daemon
 // tells an outage from a bad key for certain. A key that has worked is not concerned.
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"sync"
 
 	"github.com/lang315/proxy-farm/cli/internal/engine"
@@ -37,22 +37,27 @@ var (
 		"Fix that, then allow one more attempt with pfarm start <port number>, or sign in again with pfarm login nordvpn")
 )
 
-// nordKey returns what is known about the key that is signed in with. It needs mu.
-func (a *account) nordKey() store.NordKey {
+// nordKeyID names the key that is signed in with. It needs mu.
+func (a *account) nordKeyID() string {
 	// The key is 32 random bytes, which no part of a hash gives away.
 	hash := sha256.Sum256([]byte(a.secrets.NordLynxKey))
-	id := hex.EncodeToString(hash[:8])
-	if a.state.NordKey.ID == id {
-		return a.state.NordKey
-	}
-	return store.NordKey{ID: id}
+	return hex.EncodeToString(hash[:8])
 }
 
-// saveNordKey needs mu.
-func (a *account) saveNordKey(k store.NordKey) error {
+// nordKey returns what is known about that key. It needs mu.
+func (a *account) nordKey() store.NordKey { return a.state.NordKeys[a.nordKeyID()] }
+
+// withNordKey returns the state with this record; one that says nothing is left
+// out. It needs mu.
+func (a *account) withNordKey(id string, k store.NordKey) store.State {
 	next := a.state
-	next.NordKey = k
-	return a.save(next)
+	next.NordKeys = map[string]store.NordKey{}
+	maps.Copy(next.NordKeys, a.state.NordKeys)
+	next.NordKeys[id] = k
+	if k == (store.NordKey{}) {
+		delete(next.NordKeys, id)
+	}
+	return next
 }
 
 func (n nordProvider) held() error {
@@ -60,27 +65,23 @@ func (n nordProvider) held() error {
 	switch {
 	case k.Proven || k.Attempts < unprovenAttempts:
 		return nil
-	case n.nordFlying[k.ID] > 0:
+	case n.nordFlying[n.nordKeyID()] > 0:
 		return errKeyBusy
 	}
 	return errKeyLocked
 }
 
-// allowOne lets a locked key make one more attempt. It needs mu.
-func (n nordProvider) allowOne() error {
+// allow lets a locked key make one more attempt. If that cannot be saved, the key
+// stays locked.
+func (n nordProvider) allow() {
 	if !errors.Is(n.held(), errKeyLocked) {
-		return nil
+		return
 	}
 	k := n.nordKey()
 	k.Attempts = unprovenAttempts - 1
-	return n.saveNordKey(k)
-}
-
-// recheck is part of start and rotate, but not of add.
-func (n nordProvider) recheck(context.Context) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.allowOne()
+	if err := n.save(n.withNordKey(n.nordKeyID(), k)); err != nil {
+		log.Printf("cannot allow another attempt: %v", err)
+	}
 }
 
 // tunnel is the only way to a config with the key. It reserves the attempt.
@@ -97,17 +98,17 @@ func (n nordProvider) tunnel(port store.Port, l *live) (c engine.Config, report 
 		return c, nil, fmt.Errorf("the public key of Server %s is not known", port.Server)
 	}
 	c = engine.Config{Server: port.Server, PrivateKey: n.secrets.NordLynxKey, PublicKey: publicKey}
-	k := n.nordKey()
+	id, k := n.nordKeyID(), n.nordKey()
 	if k.Proven {
 		return c, func(outcome) {}, nil
 	}
 	k.Attempts++
-	if err := n.saveNordKey(k); err != nil {
+	if err := n.save(n.withNordKey(id, k)); err != nil {
 		return engine.Config{}, nil, fmt.Errorf("cannot record the attempt, so it is not made: %w", err)
 	}
-	n.nordFlying[k.ID]++
+	n.nordFlying[id]++
 	var once sync.Once
-	return c, func(o outcome) { once.Do(func() { n.landed(k.ID, o) }) }, nil
+	return c, func(o outcome) { once.Do(func() { n.landed(id, o) }) }, nil
 }
 
 // landed ends an attempt with the key that has this ID.
@@ -115,15 +116,16 @@ func (n nordProvider) landed(id string, o outcome) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.nordFlying[id]--
-	if k := n.state.NordKey; k.ID == id && !k.Proven && o != noTunnel {
+	if k := n.state.NordKeys[id]; !k.Proven && o != noTunnel {
 		if k.Attempts--; o == tunnelWorked {
-			k = store.NordKey{ID: id, Proven: true}
+			k = store.NordKey{Proven: true}
 			log.Print("the NordLynx key works")
 		}
-		if err := n.saveNordKey(k); err != nil {
+		next := n.withNordKey(id, k)
+		if err := n.save(next); err != nil {
 			log.Printf("cannot save the state of the NordLynx key: %v", err)
 			if k.Proven {
-				n.state.NordKey = k // a full disk must not stop Ports that work
+				n.state = next // a full disk must not stop Ports that work
 			}
 		}
 	}
@@ -149,9 +151,7 @@ func (p *ports) keyChanged() {
 // signed in with: as far as its attempts go if it is another one, and once if it was
 // locked. It needs mu.
 func (n nordProvider) keyEntered() {
-	if err := n.allowOne(); err != nil {
-		log.Printf("cannot allow another attempt: %v", err)
-	}
+	n.allow()
 	p := n.ports
 	for number, l := range p.live {
 		if p.providerOf(number) != p.nordvpn || !l.running() {

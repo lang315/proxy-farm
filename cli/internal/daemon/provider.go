@@ -26,6 +26,10 @@ type provider interface {
 	// held is an error while no connection may be begun with the sign-in, not even
 	// for the user: errKeyBusy or errKeyLocked. It needs account.mu.
 	held() error
+	// allow lets one connection begin although held says errKeyLocked: the user has
+	// started or moved one of its Ports, which is about to set out. It needs
+	// account.mu.
+	allow()
 
 	// tryNow ends that: the user has run a command on one of its Ports.
 	tryNow()

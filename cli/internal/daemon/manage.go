@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"sync"
 
 	"github.com/lang315/proxy-farm/cli/internal/engine"
 	"github.com/lang315/proxy-farm/cli/internal/store"
@@ -60,20 +61,29 @@ func (p *ports) start(ctx context.Context, in Selection) ([]Outcome, error) {
 		return nil, err
 	}
 	undiscovered := map[string]error{}
+	var mu sync.Mutex // guards undiscovered
+	var wg sync.WaitGroup
 	for _, v := range concerned {
-		v.tryNow()
-		own := p.keysOf(v, keys)
-		if err := v.recheck(ctx); err == nil {
-			maps.Copy(undiscovered, p.discover(ctx, own))
-		} else {
-			// The credentials there are may still work.
-			log.Printf("starting Ports all the same: %v", err)
-			for _, key := range own {
-				undiscovered[key] = err
+		wg.Go(func() {
+			v.tryNow()
+			own := p.keysOf(v, keys)
+			failed := map[string]error{}
+			if err := v.recheck(ctx); err == nil {
+				failed = p.discover(ctx, own)
+			} else {
+				// The credentials there are may still work.
+				log.Printf("starting Ports all the same: %v", err)
+				for _, key := range own {
+					failed[key] = err
+				}
 			}
-		}
-		v.upkeep(ctx)
+			mu.Lock()
+			maps.Copy(undiscovered, failed)
+			mu.Unlock()
+			v.upkeep(ctx)
+		})
 	}
+	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return nil, err // the client is gone: switch nothing on
 	}
@@ -133,10 +143,13 @@ func (p *ports) switchOn(in Selection, undiscovered map[string]error) (runs []st
 		}
 	}
 	var launch []store.Port
+	var settingOut []provider // of the Ports that the user gives another try
 	for _, i := range selected {
 		port := next.Ports[i]
 		if l := p.live[port.Number]; l.running() {
-			l.renew()
+			if l.renew() {
+				settingOut = append(settingOut, p.provider(port.LocationKey))
+			}
 			runs = append(runs, started{port, l, l.settled})
 			continue
 		}
@@ -171,12 +184,15 @@ func (p *ports) switchOn(in Selection, undiscovered map[string]error) (runs []st
 		}
 		port.On = true
 		next.Ports[i] = port
-		launch = append(launch, port)
+		launch, settingOut = append(launch, port), append(settingOut, v)
 	}
 	if len(launch) > 0 {
 		if err := a.save(next); err != nil {
 			return nil, nil, err
 		}
+	}
+	for _, v := range settingOut { // not before next is saved, which would undo it
+		v.allow()
 	}
 	for _, port := range launch {
 		runs = append(runs, p.launch(port))
@@ -292,6 +308,8 @@ const (
 	NordVPN = "nordvpn"
 )
 
+var titles = map[string]string{HMA: "HMA", NordVPN: "NordVPN"}
+
 // LogoutRequest names the Provider to sign out of; empty is the only one that
 // is signed in to.
 type LogoutRequest struct {
@@ -310,7 +328,7 @@ func (p *ports) logout(ctx context.Context, in LogoutRequest) (LogoutResult, err
 	if err != nil {
 		return out, err
 	}
-	log.Print("signed out")
+	log.Print("signed out of " + titles[out.Provider])
 	return out, wait(ctx, ended)
 }
 
@@ -318,37 +336,61 @@ func (p *ports) logoutNordVPN(ctx context.Context, _ struct{}) (LogoutResult, er
 	return p.logout(ctx, LogoutRequest{Provider: NordVPN})
 }
 
+// signOutOf says which Provider a logout with this name is for. It needs mu.
+func (a *account) signOutOf(name string) (string, error) {
+	switch {
+	case name != "":
+		if titles[name] == "" {
+			return "", errors.New("there is no such Provider")
+		}
+		return name, nil
+	case a.secrets.NordLynxKey == "":
+		return HMA, nil
+	case a.signedIn():
+		return "", errors.New("signed in to HMA and to NordVPN; name one: pfarm logout hma, or pfarm logout nordvpn")
+	}
+	return NordVPN, nil
+}
+
 // signOut deletes the sign-in of one Provider and switches its Ports off, and
 // keeps the list of Ports. The proxy password is shared, so it goes with the
 // last sign-in. The fingerprint stays, so that a later login to HMA reuses the
 // same Device.
-func (p *ports) signOut(name string) (out LogoutResult, ended []<-chan struct{}, _ error) {
+func (p *ports) signOut(named string) (out LogoutResult, ended []<-chan struct{}, _ error) {
 	a := p.account
-	a.nordTurn.Lock()
-	defer a.nordTurn.Unlock()
-	a.turn.Lock()
-	defer a.turn.Unlock()
+	a.mu.Lock()
+	name, err := a.signOutOf(named)
+	a.mu.Unlock()
+	if err != nil {
+		return out, nil, err
+	}
+	turn := &a.turn
+	if name == NordVPN {
+		turn = &a.nordTurn
+	}
+	turn.Lock()
+	defer turn.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if name == "" {
-		name = HMA
-		if a.secrets.NordLynxKey != "" {
-			if a.signedIn() {
-				return out, nil, errors.New("signed in to HMA and to NordVPN; name one: pfarm logout hma, or pfarm logout nordvpn")
-			}
-			name = NordVPN
-		}
+	// Somebody may have signed in or out during the wait.
+	if now, err := a.signOutOf(named); err != nil {
+		return out, nil, err
+	} else if now != name {
+		return out, nil, errors.New("the sign-ins have changed meanwhile, so nothing was done; name one: pfarm logout hma, or pfarm logout nordvpn")
 	}
 	kept, next := a.secrets, a.state
 	v := p.hma
-	switch name {
-	case HMA:
+	if name == HMA {
 		kept.LicenseKey, kept.DevicePassword, kept.RefreshToken = "", "", ""
 		next.Device = nil
-	case NordVPN:
+	} else {
 		kept.NordLynxKey, v = "", p.nordvpn
-	default:
-		return out, nil, errors.New("there is no such Provider")
+	}
+	// A Device or a switched-on Port without the secrets is what a crash in the
+	// middle of a logout leaves: that is cleared.
+	if named != "" && kept == a.secrets && next.Device == a.state.Device &&
+		!slices.ContainsFunc(next.Ports, func(o store.Port) bool { return o.On && p.provider(o.LocationKey) == v }) {
+		return out, nil, cmp.Or(store.DeleteSecretCopies(a.dir), errors.New("not signed in to "+titles[name]))
 	}
 	out.Provider = name
 	out.Remaining = kept.LicenseKey != "" || kept.NordLynxKey != ""
@@ -372,7 +414,9 @@ func (p *ports) signOut(name string) (out LogoutResult, ended []<-chan struct{},
 	next.Ports = slices.Clone(next.Ports)
 	var numbers []int
 	for i, port := range next.Ports {
-		if p.provider(port.LocationKey) == v {
+		// With the last sign-in go also the Ports that an unfinished logout of the
+		// other Provider has left on.
+		if o := p.provider(port.LocationKey); o == v || !out.Remaining && o.ready() != nil {
 			numbers = append(numbers, port.Number)
 			next.Ports[i].On = false
 		}

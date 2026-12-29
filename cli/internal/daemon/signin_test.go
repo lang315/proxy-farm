@@ -314,13 +314,129 @@ func TestLogoutMeanwhile(t *testing.T) {
 	time.Sleep(50 * time.Millisecond) // so that logout waits for the turn
 	close(b.hold)
 	wg.Wait()
-	if _, _, err := b.session(t.Context(), ""); err != errNotSignedIn {
+	if _, _, err := b.session(t.Context(), ""); err != errNotSignedInHMA {
 		t.Errorf("err = %v", err)
 	}
 	p.refetchOld(t.Context())
 	b.want(t, "in all", "renew")
 	if s, err := store.LoadSecrets(b.dir); err != nil || s != (store.Secrets{}) {
 		t.Errorf("secrets = %+v, %v", s, err)
+	}
+}
+
+// A service that does not answer holds up signing out of its own Provider only.
+func TestLogoutBesideHangingProvider(t *testing.T) {
+	sign := func(p *ports) {
+		p.account.secrets.LicenseKey, p.account.secrets.NordLynxKey = "TEST00", testKey("a")
+	}
+	within := func(t *testing.T, what string, f func()) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() { defer close(done); f() }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s waits", what)
+		}
+	}
+	p := testPorts(t, onePort())
+	defer p.close()
+	sign(p)
+	p.account.turn.Lock()
+	within(t, "logout nordvpn", func() {
+		if out, _, err := p.signOut(NordVPN); err != nil || out != (LogoutResult{NordVPN, true}) {
+			t.Errorf("signOut = %+v, %v", out, err)
+		}
+	})
+	p.account.turn.Unlock()
+	if s, err := store.LoadSecrets(p.account.dir); err != nil || s.NordLynxKey != "" || s.LicenseKey == "" {
+		t.Errorf("secrets = %+v, %v", s, err)
+	}
+
+	sign(p)
+	p.account.nordTurn.Lock()
+	within(t, "logout hma", func() {
+		if out, _, err := p.signOut(HMA); err != nil || out != (LogoutResult{HMA, true}) {
+			t.Errorf("signOut = %+v, %v", out, err)
+		}
+	})
+	p.account.nordTurn.Unlock()
+
+	// Without a name it is settled before the wait. Who signs in to the other one
+	// meanwhile has made that ambiguous, or wrong.
+	for _, licenseKey := range []string{"TEST00", ""} {
+		p := testPorts(t, onePort())
+		defer p.close()
+		p.account.secrets.LicenseKey = licenseKey
+		p.account.turn.Lock()
+		ended := make(chan error, 1)
+		go func() {
+			_, _, err := p.signOut("")
+			ended <- err
+		}()
+		time.Sleep(50 * time.Millisecond) // so that it waits for the turn
+		p.set(func() { p.account.secrets.NordLynxKey = testKey("a") })
+		p.account.turn.Unlock()
+		if err := <-ended; err == nil || !strings.Contains(err.Error(), "name one") {
+			t.Errorf("signOut = %v", err)
+		}
+		if state, s := p.account.snapshot(); s.LicenseKey != licenseKey || s.NordLynxKey == "" || state.Device == nil {
+			t.Errorf("secrets = %+v, Device %v", s, state.Device)
+		}
+	}
+}
+
+// Who is not signed in is told so, but what a crash in the middle of a logout has
+// left is cleared all the same.
+func TestLogoutWithoutSignIn(t *testing.T) {
+	nord := store.Port{Number: 2, Location: nordLocation, LocationKey: nordLocation, Server: "192.0.2.1"}
+	state := onePort()
+	state.Ports = append(state.Ports, nord)
+	state.Ports[0].On = false
+	p := testPorts(t, state)
+	defer p.close()
+	p.account.secrets = store.Secrets{LicenseKey: "TEST00"}
+	device := p.account.state.Device
+	if out, _, err := p.signOut(NordVPN); err == nil || err.Error() != "not signed in to NordVPN" {
+		t.Errorf("logout nordvpn = %+v, %v", out, err)
+	}
+	p.account.secrets = store.Secrets{NordLynxKey: testKey("a")}
+	p.account.state.Device = nil
+	if out, _, err := p.signOut(HMA); err == nil || err.Error() != "not signed in to HMA" {
+		t.Errorf("logout hma = %+v, %v", out, err)
+	}
+	if p.account.secrets.NordLynxKey == "" {
+		t.Error("the other sign-in is gone")
+	}
+	// Half done: the secrets are gone.
+	p.account.state.Device = device
+	if out, _, err := p.signOut(HMA); err != nil || p.account.state.Device != nil {
+		t.Errorf("logout hma = %+v, %v; %+v", out, err, p.account.state.Device)
+	}
+	on := func(i int) {
+		p.account.state.Ports = slices.Clone(p.account.state.Ports)
+		p.account.state.Ports[i].On = true
+	}
+	on(0)
+	if out, _, err := p.signOut(HMA); err != nil || p.account.state.Ports[0].On {
+		t.Errorf("logout hma = %+v, %v; %+v", out, err, p.account.state.Ports)
+	}
+	p.account.secrets = store.Secrets{}
+	on(1)
+	if out, _, err := p.signOut(NordVPN); err != nil || p.account.state.Ports[1].On {
+		t.Errorf("logout nordvpn = %+v, %v; %+v", out, err, p.account.state.Ports)
+	}
+	if _, _, err := p.signOut(NordVPN); err == nil {
+		t.Error("logout nordvpn once more")
+	}
+	// As ever without a name, and for the Ports of both.
+	on(0)
+	on(1)
+	if out, _, err := p.signOut(""); err != nil || out != (LogoutResult{Provider: HMA}) || p.account.state.Ports[0].On || p.account.state.Ports[1].On {
+		t.Errorf("logout = %+v, %v; %+v", out, err, p.account.state.Ports)
+	}
+	if _, _, err := p.signOut(""); err != nil {
+		t.Errorf("logout of nothing = %v", err)
 	}
 }
 
@@ -458,14 +574,14 @@ func TestSecretsMissing(t *testing.T) {
 	if err := p.ready(); err != errNotSignedIn {
 		t.Errorf("ready = %v", err)
 	}
-	if _, _, err := p.credentials(&live{}); err != errNotSignedIn {
+	if _, _, err := p.credentials(&live{}); err != errNotSignedInHMA {
 		t.Errorf("credentials: %v", err)
 	}
 	if out, err := p.export(t.Context(), ExportRequest{}); err != errNotSignedIn {
 		t.Errorf("export = %+v, %v", out, err)
 	}
 	p.recover()
-	if row := p.only(t); row.State != stateFailed || row.LastError != errNotSignedIn.Error() {
+	if row := p.only(t); row.State != stateFailed || row.LastError != errNotSignedInHMA.Error() {
 		t.Errorf("row = %+v", row)
 	}
 }

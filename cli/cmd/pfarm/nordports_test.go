@@ -115,7 +115,7 @@ func TestNordPorts(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("add = %+v", r)
 	}
-	wantFailure(t, pfarm(t, f.dir, "add", hanoi), "no free Server")
+	wantFailure(t, pfarm(t, f.dir, "add", hanoi), "known, including those that did not answer lately)")
 	ok(t, f, "add", brazil)
 	wantFailure(t, pfarm(t, f.dir, "add", brazil), "the limit of 6 NordVPN Ports")
 
@@ -149,11 +149,24 @@ func TestNordPorts(t *testing.T) {
 		t.Errorf("calls = %v", calls)
 	}
 	wantSpacing(t, f.runs(t)[started:])
-	key, _ := readJSON(t, filepath.Join(f.dir, "state.json"))["nordKey"].(map[string]any)
+	key := f.nordKey(t)
 	if key["proven"] != true || key["attempts"] != nil {
 		t.Errorf("key = %v", key)
 	}
 	f.wantKeyHidden(t)
+}
+
+// nordKey is the one record there is of a key on disk.
+func (f *farm) nordKey(t *testing.T) map[string]any {
+	t.Helper()
+	keys, _ := readJSON(t, filepath.Join(f.dir, "state.json"))["nordKeys"].(map[string]any)
+	if len(keys) != 1 {
+		t.Fatalf("keys = %v", keys)
+	}
+	for _, key := range keys {
+		return key.(map[string]any)
+	}
+	return nil
 }
 
 func TestNordKeyLockout(t *testing.T) {
@@ -165,7 +178,7 @@ func TestNordKeyLockout(t *testing.T) {
 		f.script(t, s, "silent")
 	}
 	attempts := func() any {
-		key, _ := readJSON(t, filepath.Join(f.dir, "state.json"))["nordKey"].(map[string]any)
+		key := f.nordKey(t)
 		return key["attempts"]
 	}
 
@@ -308,6 +321,7 @@ func TestNordRotate(t *testing.T) {
 
 	// The list is old and NordVPN is down: a rotation asks once, for all it does.
 	ok(t, f, "add", brazil)
+	f.serve.stop(t, syscall.SIGTERM) // it has the list in memory too
 	list := filepath.Join(f.dir, "nordvpn-servers.json")
 	data, err := os.ReadFile(list)
 	if err != nil {
@@ -316,6 +330,8 @@ func TestNordRotate(t *testing.T) {
 	if err := os.WriteFile(list, regexp.MustCompile(`"fetchedAt":\d+`).ReplaceAll(data, []byte(`"fetchedAt":1`)), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	f.start(t)
+	f.until(t, "online again", func(rows []row) bool { return states(rows) == "online online online" })
 	nord.setDown(true)
 	wantFailure(t, pfarm(t, f.dir, "rotate", third, "--same-country"), "is the only Location of its country; Port "+third+" is left as it is")
 	ok(t, f, "rotate", second) // to the Server that the first Port left

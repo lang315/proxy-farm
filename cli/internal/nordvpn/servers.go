@@ -202,7 +202,8 @@ func parse(body []byte) ([]Location, error) {
 	}
 	var all []usable
 	// Two cities with one name would be one Location with the Servers of both:
-	// the first id keeps the name, so that it does not depend on the order.
+	// the first id keeps the name, so that it does not depend on the order. The
+	// desktop app does merge them.
 	first := map[string]int{}
 	for _, raw := range answer {
 		var r record

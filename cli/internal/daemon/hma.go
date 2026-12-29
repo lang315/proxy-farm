@@ -28,7 +28,7 @@ type hmaProvider struct {
 
 func (h hmaProvider) ready() error {
 	if !h.signedIn() { // possibly signed out a moment ago
-		return errNotSignedIn
+		return errNotSignedInHMA
 	}
 	return nil
 }
@@ -43,6 +43,7 @@ func (h hmaProvider) problem() string {
 func (h hmaProvider) upkeep(ctx context.Context) { h.ports.refetchOld(ctx) }
 
 func (h hmaProvider) held() error { return nil } // a wrong password is refused, not silent
+func (h hmaProvider) allow()      {}
 
 func (h hmaProvider) tunnel(port store.Port, l *live) (engine.Config, func(outcome), error) {
 	device, secrets, err := h.ports.credentials(l)
@@ -101,7 +102,7 @@ func (l *locations) all(ctx context.Context) ([]store.Location, string, error) {
 	state, _ := l.account.snapshot()
 	device := state.Device
 	if device == nil {
-		return nil, "", errNotSignedIn
+		return nil, "", errNotSignedInHMA
 	}
 
 	l.mu.Lock()

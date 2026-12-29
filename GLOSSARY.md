@@ -67,7 +67,7 @@ A **Server** that does not answer, set aside for a while before it is tried agai
 _Avoid_: Offline, down
 
 **Key lockout**:
-The stop of every NordVPN **Port** after 3 attempts without a tunnel, over all **Ports** together, on a **NordLynx key** that was never proven. Only the user can allow another attempt.
+The stop of every **Port** that uses a WireGuard key which was never proven, after 3 attempts without a tunnel, counted over those **Ports** together. Only the user can allow another attempt. In `pfarm` that key is always a **NordLynx key**; in the desktop app it can also be that of a Surfshark account or an imported WireGuard file.
 _Avoid_: Ban, suspension (what it prevents)
 
 **Failover**:
@@ -75,5 +75,5 @@ Moving a **Port** to another **Server** of the same **Location** because its own
 _Avoid_: Rotation, switch
 
 **Incident**:
-Several **Ports** of one **Provider** dropping at almost the same time, which points at the network or the **Provider** and so marks none of its **Servers** as dead. The **Ports** of another **Provider** are not concerned.
+Several **Ports** of one **Provider** dropping at almost the same time, which points at the network or the **Provider** and so marks none of its **Servers** as dead. In `pfarm` the **Ports** of another **Provider** are never concerned; in the desktop app, **Ports** of two **Providers** dropping together are one **Incident** of the whole computer.
 _Avoid_: Outage, mass failure

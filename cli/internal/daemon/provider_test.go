@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -21,24 +20,34 @@ type other struct {
 	calls []string         // what may reach a network
 	all   []store.Location // what it sells instead of the two below
 	fail  error            // of the list
+	hang  chan struct{}    // recheck waits for it, if set
 }
 
 func (o *other) call(what string) { o.set(func() { o.calls = append(o.calls, what) }) }
 
 func (o *other) ready() error {
 	if o.out {
-		return fmt.Errorf("%w other", errNotSignedIn)
+		return notSignedIn("not signed in to the other")
 	}
 	return nil
 }
-func (o *other) problem() string               { return "" }
-func (o *other) denied() error                 { return nil }
-func (o *other) tryNow()                       {}
-func (o *other) recheck(context.Context) error { o.call("recheck"); return nil }
-func (o *other) upkeep(context.Context)        { o.call("upkeep") }
+func (o *other) problem() string { return "" }
+func (o *other) denied() error   { return nil }
+func (o *other) tryNow()         {}
+func (o *other) recheck(context.Context) error {
+	o.call("recheck")
+	if o.hang != nil {
+		<-o.hang
+	}
+	return nil
+}
+func (o *other) upkeep(context.Context) { o.call("upkeep") }
 func (o *other) locations(context.Context) ([]store.Location, string, error) {
-	if o.all != nil || o.fail != nil {
-		return o.all, "", o.fail
+	if o.fail != nil {
+		return nil, "", o.fail
+	}
+	if o.all != nil {
+		return o.all, "", nil
 	}
 	return []store.Location{{Name: "nordvpn:xx-a", Key: "nordvpn:xx-a", CountryCode: "XX"}, {Name: "nordvpn:xx-b", Key: "nordvpn:xx-b", CountryCode: "XX"}}, "", nil
 }
@@ -47,6 +56,7 @@ func (o *other) discover(_ context.Context, keys []string) map[string]error {
 	return nil
 }
 func (o *other) held() error { return nil }
+func (o *other) allow()      {}
 func (o *other) tunnel(store.Port, *live) (engine.Config, func(outcome), error) {
 	return engine.Config{}, func(outcome) {}, nil
 }
@@ -160,10 +170,10 @@ func TestSignedOutOfOneProvider(t *testing.T) {
 			t.Errorf("ready = %v", err)
 		}
 		if out, err := n.start(t.Context(), Selection{All: true}); err != nil || len(out) != 2 || out[1].Problem != "" ||
-			out[0].Problem != "Port 1 was not started: not signed in; run: pfarm login" {
+			out[0].Problem != "Port 1 was not started: not signed in to HMA; run: pfarm login hma" {
 			t.Errorf("start = %+v, %v", out, err)
 		}
-		if _, _, err := n.create(store.Location{Name: "loc", Key: "L"}, 1); err != errNotSignedIn {
+		if _, _, err := n.create(store.Location{Name: "loc", Key: "L"}, 1); err != errNotSignedInHMA {
 			t.Errorf("create = %v", err)
 		}
 		if out, err := n.listLocations(t.Context(), LocationsRequest{}); err != nil || len(out.Locations) != 2 || out.Locations[0].Servers != 3 {
@@ -179,11 +189,81 @@ func TestSignedOutOfOneProvider(t *testing.T) {
 		})
 		synctest.Wait()
 		n.recover()
-		n.want(t, "signed out of the other", 2, "n1", stateFailed, "not signed in; run: pfarm login other")
+		n.want(t, "signed out of the other", 2, "n1", stateFailed, "not signed in to the other")
 		if err := n.ready(); err != nil {
 			t.Errorf("ready = %v", err)
 		}
 	})
+}
+
+// A Provider that does not answer holds up its own part of a start only.
+func TestStartAsksSideBySide(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		n, o := newTwo(t)
+		defer n.close()
+		hma := &other{ports: n.ports, hang: make(chan struct{})}
+		n.hma = hma
+		n.run(1)
+		n.run(2)
+		time.Sleep(10 * time.Second)
+		ended := make(chan error, 1)
+		go func() {
+			_, err := n.start(t.Context(), Selection{All: true})
+			ended <- err
+		}()
+		synctest.Wait()
+		n.set(func() {
+			if !slices.Equal(hma.calls, []string{"recheck"}) || !slices.Equal(o.calls, []string{"recheck", "upkeep"}) {
+				t.Errorf("calls = %v and %v", hma.calls, o.calls)
+			}
+		})
+		close(hma.hang)
+		if err := <-ended; err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// Close matches come from every Provider that has a list, whichever the name is of.
+func TestFindSuggestsFromAll(t *testing.T) {
+	n, o := newTwo(t)
+	defer n.close()
+	hma := &other{ports: n.ports}
+	n.hma = hma
+	hanoi := store.Location{Name: "vn-hanoi", Key: "VN", Country: "Vietnam", CountryCode: "VN", City: "Hanoi"}
+	nord := hanoi
+	nord.Name, nord.Key = "nordvpn:vn-hanoi", "nordvpn:vn-hanoi"
+	hma.all, o.all = []store.Location{hanoi}, []store.Location{nord}
+	check := func(what, name string, want ...string) {
+		t.Helper()
+		l, err := n.find(t.Context(), name)
+		if err == nil {
+			t.Errorf("%s: found %+v", what, l)
+			return
+		}
+		for _, w := range want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: %q is missing in %v", what, w, err)
+			}
+		}
+	}
+	const hmas, nords = "\n  vn-hanoi", "\n  nordvpn:vn-hanoi"
+	if l, err := n.find(t.Context(), "vn-hanoi"); err != nil || l != hanoi {
+		t.Errorf("HMA's own = %+v, %v", l, err)
+	}
+	check("both", "hanoi", hmas, nords)
+	check("a typing mistake", "vn-hanio", hmas, nords)
+	o.fail = errNord
+	check("NordVPN is down", "hanoi", hmas)
+	o.fail = nil
+	hma.fail = errDown
+	check("HMA is down", "vn-hanoi", errDown.Error(), nords)
+	hma.fail = errNotSignedInHMA
+	check("signed in to NordVPN only", "vn-hanoi", "pfarm login hma", nords)
+	check("a typing mistake there", "vn-hanio", "not signed in", nords)
+	check("nothing like it", "atlantis", "not signed in")
+	o.fail = errNord
+	check("nothing at all", "vn-hanoi", "not signed in")
 }
 
 // Each Provider is asked for its own Locations, on a timer of its own.

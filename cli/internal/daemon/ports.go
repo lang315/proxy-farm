@@ -183,13 +183,15 @@ func (l *live) online(exitIP string) {
 
 // renew is a start by the user of a run that is not online: the back-off starts
 // over, a wait for it ends, and settled counts from now. A connection on its way
-// is left alone. It needs account.mu.
-func (l *live) renew() {
+// is left alone. It returns false if there is nothing to renew. It needs
+// account.mu.
+func (l *live) renew() bool {
 	if l.state == stateOnline || !l.isSettled() {
-		return
+		return false
 	}
 	l.settled = make(chan struct{})
 	l.retryNow()
+	return true
 }
 
 // retryNow starts the back-off over and ends a wait for it. It needs account.mu.
@@ -338,7 +340,11 @@ func (p *ports) create(location store.Location, count int) (runs []started, shor
 			if len(runs) == 0 {
 				other = ""
 			}
-			short = fmt.Sprintf("%s has no %sfree Server at the moment (%d known, including those that did not answer or refused the credentials lately)", location.Name, other, len(next.Pools[location.Key]))
+			why := "did not answer or refused the credentials"
+			if v == p.nordvpn { // WireGuard refuses nothing, it is silent
+				why = "did not answer"
+			}
+			short = fmt.Sprintf("%s has no %sfree Server at the moment (%d known, including those that %s lately)", location.Name, other, len(next.Pools[location.Key]), why)
 			break
 		}
 		for slices.ContainsFunc(next.Ports, func(o store.Port) bool { return o.Number == number }) || !engine.PortFree(number) {
@@ -445,6 +451,17 @@ func (p *ports) await(ctx context.Context, runs []started, verb string) ([]Outco
 		p.account.mu.Lock()
 		o := Outcome{Port: Port{Number: r.port.Number, Location: r.port.Location, State: r.live.state, ExitIP: r.live.exitIP, LastError: r.live.lastError}}
 		p.account.mu.Unlock()
+		out = append(out, o)
+	}
+	p.account.mu.Lock()
+	defer p.account.mu.Unlock()
+	for i := range out {
+		o := &out[i]
+		// It may have failed before the key was locked by the others' failures.
+		held := p.provider(runs[i].port.LocationKey).held()
+		if errors.Is(held, errKeyLocked) && !slices.Contains([]string{stateOnline, stateStopped, stateFailed}, o.State) {
+			o.State, o.LastError = stateFailed, held.Error()
+		}
 		switch o.State {
 		case stateOnline:
 		case stateStopped:
@@ -454,7 +471,6 @@ func (p *ports) await(ctx context.Context, runs []started, verb string) ([]Outco
 		default: // possibly on its next attempt by now
 			o.Problem = fmt.Sprintf("Port %d %s: %s; it keeps retrying by itself, see: pfarm ls", o.Number, verb, o.LastError)
 		}
-		out = append(out, o)
 	}
 	return out, nil
 }

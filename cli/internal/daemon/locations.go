@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lang315/proxy-farm/cli/internal/nordvpn"
 	"github.com/lang315/proxy-farm/cli/internal/redact"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
@@ -85,19 +86,23 @@ func (p *ports) listLocations(ctx context.Context, in LocationsRequest) (Locatio
 // find returns the Location with exactly this name. Any other text is an error
 // that lists close matches: a guess could pick the wrong country.
 func (p *ports) find(ctx context.Context, name string) (store.Location, error) {
-	all, _, err := p.provider(name).locations(ctx)
-	if err != nil {
-		return store.Location{}, err
-	}
+	v := p.provider(name)
+	all, _, err := v.locations(ctx)
 	name = strings.TrimSpace(name)
 	for _, location := range all {
 		if strings.EqualFold(location.Name, name) {
 			return location, nil
 		}
 	}
+	if v == p.hma {
+		// Without a prefix it may be meant for NordVPN. That its list cannot be had
+		// is not worth an error here.
+		more, _, _ := p.nordvpn.locations(ctx)
+		all = append(slices.Clip(all), more...)
+	}
 	matches := closeMatches(all, name)
 	if len(matches) == 0 {
-		return store.Location{}, fmt.Errorf("no Location is named %q; to list them all: pfarm locations", name)
+		return store.Location{}, cmp.Or(err, fmt.Errorf("no Location is named %q; to list them all: pfarm locations", name))
 	}
 	const most = 10
 	more := ""
@@ -105,7 +110,7 @@ func (p *ports) find(ctx context.Context, name string) (store.Location, error) {
 		more = fmt.Sprintf("\n  and %d more; see: pfarm locations", len(matches)-most)
 		matches = matches[:most]
 	}
-	return store.Location{}, fmt.Errorf("no Location is named %q; close matches:\n  %s%s", name, strings.Join(matches, "\n  "), more)
+	return store.Location{}, fmt.Errorf("%w; close matches:\n  %s%s", cmp.Or(err, fmt.Errorf("no Location is named %q", name)), strings.Join(matches, "\n  "), more)
 }
 
 // closeMatches returns the names of what `locations` would list for the text,
@@ -120,7 +125,8 @@ func closeMatches(all []store.Location, text string) []string {
 		city := strings.ToLower(location.City)
 		if location.Matches(text) || strings.Contains(location.Name, text) {
 			found = append(found, location.Name)
-		} else if limit := max(1, len(text)/4); distance(text, location.Name) <= limit || distance(text, city) <= limit {
+		} else if limit := max(1, len(text)/4); distance(text, location.Name) <= limit || distance(text, city) <= limit ||
+			distance(text, strings.TrimPrefix(location.Name, nordvpn.LocationPrefix)) <= limit {
 			similar = append(similar, location.Name)
 		}
 	}
