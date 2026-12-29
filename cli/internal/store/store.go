@@ -33,7 +33,20 @@ type State struct {
 	// AttemptsFullAt is when the bucket of connection attempts is full again, in
 	// Unix ms; see pace.Bucket. It outlives serve, so that a crash loop cannot
 	// exceed the limit.
-	AttemptsFullAt int64 `json:"attemptsFullAt,omitempty"`
+	AttemptsFullAt int64   `json:"attemptsFullAt,omitempty"`
+	NordKey        NordKey `json:"nordKey,omitzero"`
+}
+
+// NordKey is what the attempts so far say about a NordLynx key. It outlives serve
+// and a sign-out, so that neither starts the count over.
+type NordKey struct {
+	// ID tells the key from another one without giving it away. The numbers do not
+	// apply to a key with another ID.
+	ID string `json:"id"`
+	// Proven says that a tunnel has worked with it.
+	Proven bool `json:"proven,omitempty"`
+	// Attempts without a tunnel, including those under way.
+	Attempts int `json:"attempts,omitempty"`
 }
 
 // Port is what survives a restart of serve.

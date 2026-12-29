@@ -331,8 +331,6 @@ func TestNordLocations(t *testing.T) {
 		t.Errorf("cache = %s, %v", data, err)
 	}
 
-	// No Port can be made there yet.
-	wantFailure(t, pfarm(t, f.dir, "add", "nordvpn:vn-hanoi"), "not supported yet")
 	wantFailure(t, pfarm(t, f.dir, "add", "nordvpn:vn-hano"), "close matches:\n  nordvpn:vn-hanoi")
 	if rows := f.ls(t); len(rows) != 0 {
 		t.Errorf("rows = %+v", rows)

@@ -46,8 +46,13 @@ type account struct {
 	accessToken string // in memory only
 	tokenAt     time.Time
 
-	// renewed is called under mu when there are new credentials.
-	renewed func()
+	// renewed is called under mu when there are new credentials, and nordRenewed
+	// after each sign-in to NordVPN.
+	renewed, nordRenewed func()
+
+	// nordFlying counts the attempts under way with an unproven NordLynx key, by its
+	// ID; see nordkey.go.
+	nordFlying map[string]int
 }
 
 func openAccount(dir string, state store.State, hmaURL string) (*account, error) {
@@ -64,7 +69,7 @@ func openAccount(dir string, state store.State, hmaURL string) (*account, error)
 	if d := state.Device; d != nil {
 		redact.Add(d.UDID, d.ContainerID)
 	}
-	return &account{dir: dir, hma: client, state: state, secrets: secrets, renewed: func() {}}, nil
+	return &account{dir: dir, hma: client, state: state, secrets: secrets, renewed: func() {}, nordRenewed: func() {}, nordFlying: map[string]int{}}, nil
 }
 
 func (a *account) snapshot() (store.State, store.Secrets) {

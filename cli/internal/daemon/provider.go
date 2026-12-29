@@ -23,6 +23,9 @@ type provider interface {
 	// denied is an error while serve must not use the sign-in by itself. It needs
 	// account.mu.
 	denied() error
+	// held is an error while no connection may be begun with the sign-in, not even
+	// for the user: errKeyBusy or errKeyLocked. It needs account.mu.
+	held() error
 
 	// tryNow ends that: the user has run a command on one of its Ports.
 	tryNow()
@@ -40,13 +43,24 @@ type provider interface {
 	discover(ctx context.Context, keys []string) map[string]error
 
 	// tunnel returns the tunnel part of the config for the Port's next connection.
-	// With an error there is no connection.
-	tunnel(port store.Port, l *live) (engine.Config, error)
+	// With an error there is no connection. Otherwise report must be called with
+	// what became of it, once its process is gone or as soon as the tunnel works;
+	// only the first call counts.
+	tunnel(port store.Port, l *live) (_ engine.Config, report func(outcome), _ error)
 	// refused decides what it means that a Server refused a Port. again means that
 	// the next connection need not wait, because it uses new credentials. Otherwise
 	// it returns err with what came of it.
 	refused(ctx context.Context, number int, l *live, err error) (_ error, again bool)
 }
+
+// outcome is what became of a connection.
+type outcome int
+
+const (
+	unstarted outcome = iota // there was no process
+	noTunnel
+	tunnelWorked
+)
 
 // provider says whose a Location is, by its key or by its name.
 func (p *ports) provider(location string) provider {

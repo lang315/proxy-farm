@@ -19,7 +19,8 @@ const (
 	together    = 15 * time.Second
 	incidentFor = 2 * time.Minute
 
-	// HMA replaces its Servers often. One that it no longer lists is forgotten after this.
+	// HMA replaces its Servers often, and NordVPN's least loaded ones change with every
+	// list. One that is no longer named is forgotten after this.
 	staleAfter = time.Hour
 )
 
@@ -54,6 +55,9 @@ func find(known []store.Server, ip string) store.Server {
 	}
 	return store.Server{IP: ip}
 }
+
+// PublicKey returns the key of a Server; empty if there is none.
+func PublicKey(known []store.Server, ip string) string { return find(known, ip).PublicKey }
 
 func update(known []store.Server, s store.Server) []store.Server {
 	known = slices.Clone(known)

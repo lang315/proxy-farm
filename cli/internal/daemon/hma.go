@@ -42,9 +42,11 @@ func (h hmaProvider) problem() string {
 
 func (h hmaProvider) upkeep(ctx context.Context) { h.ports.refetchOld(ctx) }
 
-func (h hmaProvider) tunnel(port store.Port, l *live) (engine.Config, error) {
+func (h hmaProvider) held() error { return nil } // a wrong password is refused, not silent
+
+func (h hmaProvider) tunnel(port store.Port, l *live) (engine.Config, func(outcome), error) {
 	device, secrets, err := h.ports.credentials(l)
-	return engine.Config{Server: port.Server, Username: device.UDID, Password: secrets.DevicePassword, CA: device.CA}, err
+	return engine.Config{Server: port.Server, Username: device.UDID, Password: secrets.DevicePassword, CA: device.CA}, func(outcome) {}, err
 }
 
 func (h hmaProvider) locations(ctx context.Context) ([]store.Location, string, error) {

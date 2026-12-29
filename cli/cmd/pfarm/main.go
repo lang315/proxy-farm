@@ -34,12 +34,14 @@ Commands:
                 exit code 1 if fewer than N are online; for the names see:
                 pfarm locations
   ls [--json]   show every Port; one that is not online keeps retrying, after 30 s
-                at first and up to 30 minutes later on
+                at first and up to 30 minutes later on, except with a NordLynx
+                key that has never worked: that one is stopped after 3 attempts
   start <port number>|all [--json]
                 switch Ports on again and wait; a Port keeps its number, and its
                 Server unless another Port has taken it or it does not work; one
-                that is retrying is tried now; exit code 1 if one of them is not
-                online afterwards
+                that is retrying is tried now; a NordLynx key that was stopped
+                gets one more attempt; exit code 1 if one of them is not online
+                afterwards
   stop <port number>|all
                 switch Ports off; they stay in the list
   rm <port number>|all
@@ -73,7 +75,8 @@ Flags of serve:
   --sing-box <path>   use this sing-box 1.14.2 (with gVisor, WireGuard and
                       OpenVPN) instead of downloading the official release
                       into the state directory on first use
-  --max-ports <n>     how many Ports may be switched on; 12 if not given
+  --max-ports <n>     how many Ports may be switched on; 12 if not given; of
+                      NordVPN at most 6 in any case
   --listen <address>  where the proxies listen: 127.0.0.1 (the default, this
                       machine only) or 0.0.0.0 (other machines too; the proxy
                       password then travels unencrypted)

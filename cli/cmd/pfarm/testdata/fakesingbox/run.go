@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -44,8 +45,13 @@ import (
 //	control-taken  another program has the port of the control API
 //	port-taken     another program has the Port number
 type config struct {
-	Endpoints []struct{ Tag, Server, Username, Password string }
-	Inbounds  []struct {
+	Endpoints []struct {
+		Type, Tag                  string
+		Server, Username, Password string // OpenVPN
+		PrivateKey                 string `json:"private_key"` // WireGuard
+		Peers                      []struct{ Address string }
+	}
+	Inbounds []struct {
 		Listen     string
 		ListenPort int `json:"listen_port"`
 		Users      []struct{ Username, Password string }
@@ -61,7 +67,11 @@ type config struct {
 type fake struct {
 	config
 	dir, behaviour string
+	server         string
 }
+
+// wireGuard says whether the tunnel is one: its log never tells whether it works.
+func (f *fake) wireGuard() bool { return f.Endpoints[0].Type == "wireguard" }
 
 // logf writes a line the way sing-box does on standard error, colours included.
 func logf(level, format string, args ...any) {
@@ -83,11 +93,19 @@ func run() {
 	if len(os.Args) != 4 || os.Args[2] != "-c" || os.Args[3] != "stdin" {
 		fatal("unexpected arguments %q", os.Args[1:])
 	}
-	if err := json.NewDecoder(os.Stdin).Decode(&f.config); err != nil {
+	data, err := io.ReadAll(os.Stdin)
+	if err == nil {
+		err = json.Unmarshal(data, &f.config)
+	}
+	if err != nil {
 		fatal("decode config at stdin: %v", err)
 	}
 	server := f.Endpoints[0].Server
-	f.behaviour = f.next(server)
+	if f.wireGuard() {
+		server = f.Endpoints[0].Peers[0].Address
+	}
+	f.server = server
+	f.behaviour = f.next(server, data)
 	in, controller := f.Inbounds[0], f.Experimental.ClashAPI.ExternalController
 	address := net.JoinHostPort(in.Listen, strconv.Itoa(in.ListenPort))
 
@@ -97,6 +115,10 @@ func run() {
 	case "port-taken":
 		net.Listen("tcp", address)
 	case "crash":
+		if key := f.Endpoints[0].PrivateKey; f.wireGuard() {
+			raw, _ := base64.StdEncoding.DecodeString(key)
+			fatal("start service: endpoint/wireguard[ep]: key %s, private_key=%x rejected by %s", key, raw, server)
+		}
 		fatal("start service: username=%s password=%s rejected by %s", f.Endpoints[0].Username, f.Endpoints[0].Password, server)
 	}
 	control, err := net.Listen("tcp", controller)
@@ -124,6 +146,9 @@ func run() {
 	case "refused":
 		logf("ERROR", "endpoint/openvpn-client[%s]: authentication failed: terminal", f.Endpoints[0].Tag)
 	default:
+		if f.wireGuard() {
+			break
+		}
 		for f.behaviour == "slow" {
 			if f.exists("go") {
 				break
@@ -153,18 +178,34 @@ func (f *fake) exists(name string) bool {
 }
 
 // dead says whether the tunnel passes nothing.
-func (f *fake) dead() bool { return f.behaviour == "dead" || f.behaviour == "drop" && f.exists("drop") }
+func (f *fake) dead() bool {
+	switch f.behaviour {
+	case "dead":
+		return true
+	case "drop":
+		return f.exists("drop")
+	case "silent":
+		return f.wireGuard()
+	case "slow":
+		return f.wireGuard() && !f.exists("go")
+	}
+	return false
+}
 
 // next records this run and returns its behaviour.
-func (f *fake) next(server string) string {
+func (f *fake) next(server string, config []byte) string {
 	path := filepath.Join(f.dir, "runs")
 	earlier, _ := os.ReadFile(path)
 	n := strings.Count(string(earlier), `"server":"`+server+`"`)
-	line, _ := json.Marshal(map[string]any{
+	record := map[string]any{
 		"server": server, "port": f.Inbounds[0].ListenPort, "control": f.Experimental.ClashAPI.ExternalController,
 		"secret": f.Experimental.ClashAPI.Secret, "pid": os.Getpid(), "group": syscall.Getpgrp(), "at": time.Now().UnixMilli(),
 		"args": os.Args[1:], "env": os.Environ(),
-	})
+	}
+	if f.wireGuard() {
+		record["config"] = json.RawMessage(config)
+	}
+	line, _ := json.Marshal(record)
 	log, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		fatal("%v", err)
@@ -210,7 +251,7 @@ func (f *fake) dial(address string) (net.Conn, func(), error) {
 		return nil, nil, err
 	}
 	name := filepath.Join(f.dir, "conns", strconv.Itoa(c.LocalAddr().(*net.TCPAddr).Port))
-	if err := os.WriteFile(name, []byte(f.Endpoints[0].Server), 0o600); err != nil {
+	if err := os.WriteFile(name, []byte(f.server), 0o600); err != nil {
 		c.Close()
 		return nil, nil, err
 	}

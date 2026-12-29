@@ -1,11 +1,11 @@
 # pfarm
 
 `pfarm` is Proxy Farm on the command line, for a Linux server, an SSH session or a
-script. It turns one HMA subscription into local proxy **Ports**: each Port speaks
-SOCKS5 and HTTP, has its own tunnel to one VPN Server, and so has its own exit IP.
+script. It turns an HMA or NordVPN subscription, or both, into local proxy **Ports**: each
+Port speaks SOCKS5 and HTTP, has its own tunnel to one VPN Server, and so has its own exit IP.
 It is separate from the desktop app and shares no data with it.
 
-`pfarm` is **new**. Its automated tests run against local stand-ins for HMA and
+`pfarm` is **new**. Its automated tests run against local stand-ins for HMA, NordVPN and
 sing-box, so expect rough edges with the real service and on real servers. Please
 [report them](https://github.com/lang315/proxy-farm/issues).
 
@@ -14,7 +14,7 @@ sing-box, so expect rough edges with the real service and on real servers. Pleas
 - Linux or macOS, amd64 or arm64.
 - **Alpine and other musl-based systems are not supported**: the official sing-box
   builds need glibc.
-- An HMA license (activation) key.
+- An HMA license (activation) key, or a NordVPN subscription.
 - Go 1.27 or later, to build it.
 - Access to GitHub on the first start, to download sing-box (or see `--sing-box` below).
 
@@ -65,8 +65,8 @@ registers again and its Ports reconnect.
 
 ### NordVPN
 
-You can also sign in to NordVPN, beside HMA or on its own. **So far you can sign in and
-list its Locations**: adding Ports there is not in this version yet.
+You can also sign in to NordVPN, beside HMA or on its own. Its Ports then run beside HMA's
+in the same `pfarm serve`.
 
 ```bash
 pfarm login nordvpn                        # asks without showing it
@@ -89,6 +89,30 @@ This stops the Ports of that one and deletes its sign-in; the other goes on as b
 with the same proxy password. Without a name, `pfarm logout` signs out of the only one you
 are signed in to, and with two it asks you to name one. `pfarm login` without a name is
 HMA.
+
+### If the NordLynx key does not work
+
+NordVPN's Servers do not answer a key that they do not accept, so a wrong key looks just like
+a network problem. Knocking on and on without an answer can get an account suspended.
+**So a key that has never worked is stopped after 3 attempts without a tunnel**, counted over
+all NordVPN Ports together. Until then at most 3 attempts are under way at a time; the other
+Ports wait as `queued`, and go on by themselves once the first tunnel works.
+
+`pfarm ls` then shows every NordVPN Port as `failed`, and nothing is tried again by itself,
+not after a restart either. Check that
+
+- the key or token was the right one and has not been revoked in your Nord Account,
+- the subscription is still running,
+- your network lets WireGuard through (UDP port 51820).
+
+Then allow **one** more attempt with `pfarm start <port number>` (with `all` it is one too), or
+with `pfarm login nordvpn`. If it works, the other Ports follow by themselves. `pfarm add`
+does not allow one. Another key starts with 3 attempts of its own.
+
+Every attempt counts for which sing-box was started: also one that you stop, one that
+`pfarm serve` ends in the middle of, and one during a network outage, because `pfarm` cannot
+tell that from a bad key. **A key that has worked once is never stopped**; its Ports retry like
+HMA's.
 
 ### Renewal
 
@@ -125,7 +149,8 @@ pfarm export                   # socks5://pfarm:PASSWORD@127.0.0.1:31001
 ```
 
 Port numbers start at 31001, skip numbers that are in use, and stay with their Port.
-At most 12 Ports can be switched on; change that with `pfarm serve --max-ports <n>`.
+At most 12 Ports can be switched on; change that with `pfarm serve --max-ports <n>`. **Of
+NordVPN at most 6**, whatever `--max-ports` says: more are not known to be safe with one key.
 `add` waits until each Port is online or has failed once, and exits with code 1 if fewer
 are online than you asked for.
 
@@ -133,7 +158,9 @@ are online than you asked for.
 when it is asked again. Two Ports never share a Server, so if `add` finds no free one, use
 another Location or try again later. The `SERVERS` column of `pfarm locations` shows how many
 `pfarm` knows, and `?` where it has not asked HMA yet, which it does when you add a Port
-there. While a Port is on, it asks again every 10 minutes, so the number can grow.
+there. While a Port is on, it asks again every 10 minutes, so the number can grow. For
+NordVPN, `pfarm` uses the 100 least loaded Servers of a Location, from the list it fetches
+every 12 hours at most.
 
 Use a Port as SOCKS5 or HTTP. With curl, write `socks5h://`, so that host names are
 looked up through the tunnel and not on your own network:
@@ -147,17 +174,19 @@ A Port that fails or loses its connection lets no traffic through and reconnects
 itself: after about 30 seconds, then 1, 2, 4 minutes and so on, up to 30 minutes.
 `pfarm ls` shows it as `retrying`, with the reason and the next attempt. To try at once,
 run `pfarm start <port number>`. `rate-limited` means that the Port waits because too many
-connection attempts in a short time could get your HMA account suspended: after a quiet
+connection attempts in a short time could get your account suspended: after a quiet
 minute 6 attempts are free, and one more every 10 seconds, so up to 11 in the first minute
-and 6 a minute after that, for all Ports together.
+and 6 a minute after that, for all Ports of both Providers together. An attempt ends after 90
+seconds without a connection, with NordVPN after 30.
 
-It first tries the same Server, so that the exit IP stays the same. It moves to another
+It first tries the same Server, so that the exit IP stays the same (NordVPN may give
+another one for each connection, which is normal). It moves to another
 Server of the same Location, never to another Location, when its own
 
 - does not answer: two attempts in a row, or one if the Port was never online on it. That
   Server is left out for 2 hours. This counts only while another Port is online, which
   shows that your network works, or if no other Port is trying to connect.
-- refuses the credentials. That Server is left out for 7 days, or until `pfarm` gets new
+- refuses the credentials (HMA only; NordVPN's do not answer then). That Server is left out for 7 days, or until `pfarm` gets new
   credentials. If the Device password may be the reason, `pfarm` gets a new one first, at
   most every 6 hours, and does not hold it against the Server.
 - gives it the exit IP that another Port already has.
@@ -172,8 +201,8 @@ outage can move it.
 
 If no other Server is free, a Port whose Server does not answer keeps trying it. If every
 free Server refuses the credentials, `ls` shows the Port as `failed`: it makes no attempts,
-but looks for a usable Server at least every 30 minutes. While a Port is on, `pfarm` asks
-HMA every 10 minutes for new Servers in its Location.
+but looks for a usable Server at least every 30 minutes. While a Port of HMA is on, `pfarm`
+asks HMA every 10 minutes for new Servers in its Location.
 
 ```bash
 pfarm stop 31001    # switch off; the Port keeps its number
@@ -199,7 +228,8 @@ before the restart, so with many Ports, or after many restarts, some stay `queue
 A Port that cannot start says why in `pfarm ls`. If another program has its number, it
 keeps retrying and comes back once the number is free. It is `failed` and waits for
 `pfarm start` if you are signed out or if `--max-ports` is now lower than the number of
-Ports that are on (the lowest numbers start).
+Ports that are on (the lowest numbers start), or if the NordLynx key was
+[stopped](#if-the-nordlynx-key-does-not-work).
 
 If `serve` was killed, its sing-box processes may still run; the next `serve` stops
 them. It only ever stops a process that it has on record with the same process id,
@@ -298,8 +328,8 @@ API stay local whatever you choose.
 | Linux | `~/.local/state/pfarm/`, or `$XDG_STATE_HOME/pfarm/` |
 | macOS | `~/Library/Application Support/pfarm/` |
 
-`PFARM_STATE_DIR` chooses another one. It holds your Ports, the Servers they can use and your Device
-(`state.json`), your secrets (`secrets.json`), the sing-box processes that are running
+`PFARM_STATE_DIR` chooses another one. It holds your Ports, the Servers they can use, your Device
+and whether your NordLynx key has worked (`state.json`), your secrets (`secrets.json`), the sing-box processes that are running
 (`processes.json`), the Location lists (`locations.json` of HMA, `nordvpn-servers.json` of
 NordVPN; both public and safe to delete) and sing-box.
 

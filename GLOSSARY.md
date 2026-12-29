@@ -67,7 +67,7 @@ A **Server** that does not answer, set aside for a while before it is tried agai
 _Avoid_: Offline, down
 
 **Key lockout**:
-The stop of every NordVPN **Port** after several attempts in a row without a tunnel on a **NordLynx key** that was never proven. Only the user can allow another attempt.
+The stop of every NordVPN **Port** after 3 attempts without a tunnel, over all **Ports** together, on a **NordLynx key** that was never proven. Only the user can allow another attempt.
 _Avoid_: Ban, suspension (what it prevents)
 
 **Failover**:

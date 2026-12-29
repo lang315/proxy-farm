@@ -126,10 +126,10 @@ func (p *ports) switchOn(in Selection, undiscovered map[string]error) (runs []st
 	if err != nil {
 		return nil, nil, err
 	}
-	on := switchedOn(next.Ports)
+	on := p.switchedOn(next.Ports)
 	for _, port := range next.Ports {
 		if port.On && p.heldBack(port.Number) {
-			on--
+			on[p.provider(port.LocationKey)]--
 		}
 	}
 	var launch []store.Port
@@ -143,13 +143,14 @@ func (p *ports) switchOn(in Selection, undiscovered map[string]error) (runs []st
 		refuse := func(why string) {
 			refused = append(refused, Outcome{Port: p.row(port), Problem: fmt.Sprintf("Port %d was not started: %s", port.Number, why)})
 		}
-		if err := p.provider(port.LocationKey).ready(); err != nil {
+		v := p.provider(port.LocationKey)
+		if err := v.ready(); err != nil {
 			refuse(err.Error())
 			continue
 		}
 		takesPlace := !port.On || p.heldBack(port.Number)
-		if takesPlace && on >= p.limit {
-			refuse(p.full())
+		if full := p.full(on, v); takesPlace && full != "" {
+			refuse(full)
 			continue
 		}
 		server, err := p.choose(next, port)
@@ -166,7 +167,7 @@ func (p *ports) switchOn(in Selection, undiscovered map[string]error) (runs []st
 		}
 		setServer(&port, server)
 		if takesPlace {
-			on++
+			on[v]++
 		}
 		port.On = true
 		next.Ports[i] = port

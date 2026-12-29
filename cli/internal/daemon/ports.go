@@ -25,6 +25,14 @@ const (
 	firstPort      = 31001
 	connectTimeout = 90 * time.Second
 
+	// A NordLynx tunnel comes up within a second or two, and a silent one goes on
+	// sending handshakes.
+	nordTimeout = 30 * time.Second
+	nordPoll    = time.Second
+
+	// How many NordVPN Ports are known to be safe with one key.
+	maxNordPorts = 6
+
 	probeEvery  = 30 * time.Second
 	exitIPEvery = 30 * time.Minute
 
@@ -49,6 +57,7 @@ const rateLimited = "rate-limited: too many connection attempts in a short time 
 var (
 	errRefused     = errors.New("the Server refused the credentials")
 	errTimeout     = fmt.Errorf("no connection within %.0f s: the Server does not answer", connectTimeout.Seconds())
+	errNoTunnel    = fmt.Errorf("no connection within %.0f s: %w", nordTimeout.Seconds(), engine.ErrNoTraffic)
 	errPortTaken   = errors.New("the Port number is in use by another program")
 	errControlPort = errors.New("the port of the control API was taken")
 	errExited      = errors.New("sing-box exited")
@@ -124,6 +133,7 @@ type live struct {
 	was                      string // the Exit IP when last online, for rotate
 	heldBack                 bool   // see ports.recover
 	over                     bool   // nothing goes on by itself
+	blocked                  bool   // waits for another state of the NordLynx key, without a timer
 	ctx                      context.Context
 	cancel                   context.CancelFunc
 	// settled is closed when the Port is online or has failed for the first time
@@ -206,8 +216,9 @@ func newPorts(ctx context.Context, a *account, l *locations, bin, listen string,
 		health:   pool.NewHealth(),
 		fetch:    a.fetchCredentials,
 	}
-	p.hma, p.nordvpn = hmaProvider{a, p}, nordProvider{a, newNordList(a.dir, a.nord.Locations)}
-	a.renewed = p.renewed
+	nord := nordProvider{a, p, newNordList(a.dir, a.nord.Locations)}
+	p.hma, p.nordvpn = hmaProvider{a, p}, nord
+	a.renewed, a.nordRenewed = p.renewed, nord.keyEntered
 	if o.ExitIPServices != nil {
 		p.services = o.ExitIPServices
 	}
@@ -249,6 +260,9 @@ func (p *ports) row(port store.Port) Port {
 		row.State, row.ExitIP, row.LastError = l.state, l.exitIP, l.lastError
 		if row.LastError == "" {
 			row.LastError = p.provider(port.LocationKey).problem() // it still works
+		}
+		if l.blocked {
+			return row
 		}
 		var wait time.Duration
 		switch l.state {
@@ -302,15 +316,18 @@ func (p *ports) create(location store.Location, count int) (runs []started, shor
 	a := p.account
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := cmp.Or(p.ready(), p.provider(location.Key).ready()); err != nil {
+	v := p.provider(location.Key)
+	if err := cmp.Or(p.ready(), v.ready()); err != nil {
 		return nil, "", err
+	}
+	if err := v.held(); errors.Is(err, errKeyLocked) {
+		return nil, "", fmt.Errorf("nothing was added, as adding does not allow another attempt: %w", err)
 	}
 	next := a.state
 	next.Ports = slices.Clone(next.Ports)
-	on, number := switchedOn(next.Ports), p.first
+	on, number := p.switchedOn(next.Ports), p.first
 	for len(runs) < count {
-		if on+len(runs) >= p.limit {
-			short = p.full()
+		if short = p.full(on, v); short != "" {
 			break
 		}
 		server, found := p.free(next, location.Key, 0)
@@ -334,6 +351,7 @@ func (p *ports) create(location store.Location, count int) (runs []started, shor
 		port := store.Port{Number: number, Location: location.Name, LocationKey: location.Key, Server: server, On: true}
 		next.Ports = append(next.Ports, port)
 		runs = append(runs, started{port: port})
+		on[v]++
 	}
 	if len(runs) == 0 {
 		return nil, "", fmt.Errorf("%s; nothing was added", short)
@@ -358,17 +376,30 @@ func (p *ports) ready() error {
 	return nil
 }
 
-func (p *ports) full() string {
-	return fmt.Sprintf("the limit of %d Ports that are switched on is reached; stop one, or restart pfarm serve with a higher --max-ports", p.limit)
+// full says why no further Port of v may be switched on beside so many of each
+// Provider; empty if one may.
+func (p *ports) full(on map[provider]int, v provider) string {
+	total := 0
+	for _, n := range on {
+		total += n
+	}
+	switch {
+	case total >= p.limit:
+		return fmt.Sprintf("the limit of %d Ports that are switched on is reached; stop one, or restart pfarm serve with a higher --max-ports", p.limit)
+	case v == p.nordvpn && on[v] >= maxNordPorts:
+		return fmt.Sprintf("the limit of %d NordVPN Ports that are switched on is reached; it protects your account and cannot be raised: stop one first", maxNordPorts)
+	}
+	return ""
 }
 
-func switchedOn(all []store.Port) (n int) {
+func (p *ports) switchedOn(all []store.Port) map[provider]int {
+	on := map[provider]int{}
 	for _, port := range all {
 		if port.On {
-			n++
+			on[p.provider(port.LocationKey)]++
 		}
 	}
-	return n
+	return on
 }
 
 type started struct {
@@ -452,19 +483,33 @@ func (p *ports) keep(ctx context.Context, number int, l *live, hold func() error
 		if wait == nil {
 			return
 		}
-		log.Printf("Port %d is not online: %v; next attempt in %v", number, err, delay.Round(time.Second))
+		if delay > 0 {
+			log.Printf("Port %d is not online: %v; next attempt in %v", number, err, delay.Round(time.Second))
+		} else {
+			log.Printf("Port %d is not online: %v; no attempt for now", number, err)
+		}
 		<-wait.Done()
-		p.set(func() { l.state, l.next = stateQueued, time.Time{} })
+		p.set(func() {
+			if l.blocked {
+				l.blocked, l.lastError = false, ""
+			}
+			l.state, l.next = stateQueued, time.Time{}
+		})
 	}
 }
 
 // failed records why a Port is not online and what that says about its Server.
 // The context it returns ends with the back-off or a renew; it is nil when the
-// run is over.
+// run is over. A Port that the NordLynx key holds up has no back-off: keyChanged
+// ends its wait.
 func (p *ports) failed(ctx context.Context, number int, l *live, err error) (wait context.Context, delay time.Duration) {
 	p.account.mu.Lock()
 	defer p.account.mu.Unlock()
-	defer l.settle()
+	defer func() {
+		if !l.blocked || l.state == stateFailed {
+			l.settle()
+		}
+	}()
 	if l.state == stateOnline {
 		l.was = cmp.Or(l.exitIP, unknownExitIP)
 	}
@@ -477,7 +522,28 @@ func (p *ports) failed(ctx context.Context, number int, l *live, err error) (wai
 		l.state, l.lastError, l.over = stateFailed, err.Error(), true
 		return nil, 0
 	}
-	p.judge(number, l, err)
+	tried := !errors.Is(err, errKeyBusy) && !errors.Is(err, errKeyLocked)
+	if tried {
+		p.judge(number, l, err)
+	}
+	// Asked again: the key may have changed since err, and nothing would wake the
+	// Port for that.
+	if held := p.providerOf(number).held(); !tried || errors.Is(held, errKeyLocked) {
+		l.blocked, l.stuck = true, true
+		wait, l.wake = context.WithCancel(ctx)
+		switch {
+		case held == nil:
+			l.wake()
+		case errors.Is(held, errKeyLocked):
+			l.state, l.lastError = stateFailed, held.Error()
+			if tried {
+				l.lastError = redact.String(err.Error()) + "; " + l.lastError
+			}
+		default:
+			l.state, l.lastError = stateQueued, held.Error()
+		}
+		return wait, 0
+	}
 	why, stuck := err.Error(), isSignInError(err)
 	if !stuck {
 		why, stuck = p.outlook(number, why)
@@ -570,7 +636,13 @@ func watch(ctx context.Context, speed time.Duration, probe, lookUp func() error)
 // connect starts sing-box and returns it once the tunnel works. On an error
 // the process is gone.
 func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engine.Process, config engine.Config, err error) {
-	p.set(func() { l.state = stateQueued })
+	v := p.provider(port.LocationKey)
+	// The key may have been locked while the Port waited for its slot. Without this
+	// it would pay a token for nothing.
+	p.set(func() { l.state, err = stateQueued, v.held() })
+	if err != nil {
+		return nil, config, err
+	}
 	if err := p.starts.Wait(ctx); err != nil {
 		return nil, config, err
 	}
@@ -578,11 +650,12 @@ func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engin
 	if !engine.PortFree(port.Number) {
 		return nil, config, errPortTaken
 	}
-	config, err = p.provider(port.LocationKey).tunnel(port, l)
+	controlPort, err := engine.ControlPort()
 	if err != nil {
 		return nil, config, err
 	}
-	controlPort, err := engine.ControlPort()
+	// Last: with an unproven NordLynx key this uses up one of its attempts.
+	config, report, err := v.tunnel(port, l)
 	if err != nil {
 		return nil, config, err
 	}
@@ -596,29 +669,25 @@ func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engin
 	config.ControlPort, config.ControlSecret = controlPort, controlSecret
 	process, err := engine.Start(p.bin, config.Render(), p.processes)
 	if err != nil {
+		report(unstarted)
 		return nil, config, err
 	}
 	defer func() {
 		if err != nil {
 			process.Stop()
+			report(noTunnel)
 		}
 	}()
 
 	p.set(func() { l.state = stateConnecting })
-	timeout := time.NewTimer(p.timeout)
-	defer timeout.Stop()
-	select {
-	case <-process.Established():
-	case <-process.Refused():
-	case <-process.Done():
-	case <-timeout.C:
-		return nil, config, errTimeout
-	case <-ctx.Done():
-		return nil, config, ctx.Err()
+	up := p.established
+	if config.WireGuard() {
+		up = p.answers
 	}
-	if err := ended(process, port); err != nil {
+	if err := up(ctx, process, port, config); err != nil {
 		return nil, config, err
 	}
+	report(tunnelWorked)
 
 	p.set(func() { l.state = stateVerifying })
 	exitIP, err := p.verify(ctx, process, port, config)
@@ -630,6 +699,40 @@ func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engin
 	}
 	log.Printf("Port %d is online", port.Number)
 	return process, config, nil
+}
+
+// established waits until sing-box says that the tunnel is up.
+func (p *ports) established(ctx context.Context, process *engine.Process, port store.Port, _ engine.Config) error {
+	timeout := time.NewTimer(p.timeout)
+	defer timeout.Stop()
+	select {
+	case <-process.Established():
+	case <-process.Refused():
+	case <-process.Done():
+	case <-timeout.C:
+		return errTimeout
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return ended(process, port)
+}
+
+// answers waits until something gets through a tunnel whose log does not tell.
+func (p *ports) answers(ctx context.Context, process *engine.Process, port store.Port, c engine.Config) error {
+	probes, cancel := whileUp(ctx, process)
+	defer cancel()
+	probes, stop := context.WithTimeout(probes, nordTimeout/p.speed)
+	defer stop()
+	for {
+		if engine.Healthy(probes, c.ControlPort, c.ControlSecret) == nil {
+			return nil
+		}
+		select {
+		case <-time.After(nordPoll / p.speed):
+		case <-probes.Done():
+			return cmp.Or(ctx.Err(), ended(process, port), errNoTunnel)
+		}
+	}
 }
 
 // verify looks up the Exit IP. When no service answers but the tunnel carries

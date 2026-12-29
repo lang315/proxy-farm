@@ -121,6 +121,9 @@ func (p *ports) place(ctx context.Context, number int) (store.Port, error) {
 	if err := ctx.Err(); err != nil {
 		return port, err
 	}
+	if err := p.provider(port.LocationKey).held(); err != nil {
+		return port, err
+	}
 	// Without a new sign-in there is no new password, and the Servers refuse the
 	// one there is: do not bother them with it.
 	if l := p.live[number]; l != nil && l.refusals > 0 {
@@ -272,14 +275,26 @@ func (p *ports) discover(ctx context.Context, keys []string) map[string]error {
 	return failed
 }
 
-func (p *ports) learn(key string, servers []string) error {
+func (p *ports) learn(key string, servers []string) error { return p.learnKeys(key, servers, nil) }
+
+// learnKeys is learn for Servers with public keys of their own, given by IP
+// address, also for Servers that are known already. Such a Server stays while any
+// Port has it, switched on or not: without its key the Port could not use it.
+func (p *ports) learnKeys(key string, servers []string, publicKeys map[string]string) error {
 	a := p.account
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	next := a.state
 	pools := map[string][]store.Server{}
 	maps.Copy(pools, next.Pools)
-	pools[key] = pool.Merge(pools[key], servers, func(ip string) bool { return held(next.Ports, ip, 0) }, time.Now())
+	merged := pool.Merge(pools[key], servers, func(ip string) bool {
+		return held(next.Ports, ip, 0) ||
+			publicKeys != nil && slices.ContainsFunc(next.Ports, func(o store.Port) bool { return o.Server == ip })
+	}, time.Now())
+	for i, s := range merged {
+		merged[i].PublicKey = cmp.Or(publicKeys[s.IP], s.PublicKey)
+	}
+	pools[key] = merged
 	next.Pools = pools
 	return a.save(next)
 }

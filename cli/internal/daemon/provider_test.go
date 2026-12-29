@@ -46,7 +46,10 @@ func (o *other) discover(_ context.Context, keys []string) map[string]error {
 	o.call("discover " + strings.Join(keys, " "))
 	return nil
 }
-func (o *other) tunnel(store.Port, *live) (engine.Config, error) { return engine.Config{}, nil }
+func (o *other) held() error { return nil }
+func (o *other) tunnel(store.Port, *live) (engine.Config, func(outcome), error) {
+	return engine.Config{}, func(outcome) {}, nil
+}
 func (o *other) refused(_ context.Context, _ int, _ *live, err error) (error, bool) {
 	return err, false
 }

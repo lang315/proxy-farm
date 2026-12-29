@@ -1,7 +1,7 @@
 package daemon
 
-// NordVPN as a Provider. So far the sign-in and the Locations: its Ports are not
-// there yet.
+// NordVPN as a Provider. What protects the account from a key that does not work is
+// in nordkey.go.
 
 import (
 	"cmp"
@@ -10,9 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
-	"github.com/lang315/proxy-farm/cli/internal/engine"
 	"github.com/lang315/proxy-farm/cli/internal/nordvpn"
 	"github.com/lang315/proxy-farm/cli/internal/redact"
 	"github.com/lang315/proxy-farm/cli/internal/store"
@@ -48,13 +48,18 @@ func (a *account) loginNordVPN(ctx context.Context, in LoginRequest) (struct{}, 
 	}
 	a.secrets = secrets
 	log.Print("signed in to NordVPN")
+	a.nordRenewed()
 	return struct{}{}, nil
 }
 
 type nordProvider struct {
 	*account
-	list *nordList
+	ports *ports
+	list  *nordList
 }
+
+// How many Servers of a Location a Port can choose from: the least loaded ones.
+const nordServers = 100
 
 func (n nordProvider) ready() error {
 	if n.secrets.NordLynxKey == "" {
@@ -63,14 +68,14 @@ func (n nordProvider) ready() error {
 	return nil
 }
 
-// The key does not expire, so there is nothing to renew or to be refused.
-func (nordProvider) problem() string               { return "" }
-func (nordProvider) denied() error                 { return nil }
-func (nordProvider) tryNow()                       {}
-func (nordProvider) recheck(context.Context) error { return nil }
-func (nordProvider) upkeep(context.Context)        {}
+// The key does not expire, so there is nothing to renew. That it may not work is
+// the matter of held.
+func (nordProvider) problem() string        { return "" }
+func (nordProvider) denied() error          { return nil }
+func (nordProvider) upkeep(context.Context) {}
 
-var errNordPorts = errors.New("NordVPN Ports are not supported yet")
+// tryNow does not lift a lockout: add calls it too.
+func (nordProvider) tryNow() {}
 
 func (n nordProvider) locations(ctx context.Context) ([]store.Location, string, error) {
 	n.mu.Lock()
@@ -87,17 +92,32 @@ func (n nordProvider) locations(ctx context.Context) ([]store.Location, string, 
 	return all, warning, err
 }
 
-// discover refuses, so that add creates no Port that could not connect.
-func (nordProvider) discover(_ context.Context, keys []string) map[string]error {
+// discover takes the Servers from the list, which is one request for all
+// Locations every 12 hours.
+func (n nordProvider) discover(ctx context.Context, keys []string) map[string]error {
 	failed := map[string]error{}
+	list, _, err := n.list.all(ctx)
 	for _, key := range keys {
-		failed[key] = errNordPorts
+		i := slices.IndexFunc(list, func(l nordvpn.Location) bool { return l.Key == key })
+		switch {
+		case err != nil:
+			failed[key] = err
+		case i < 0:
+			failed[key] = fmt.Errorf("NordVPN no longer lists %s", key)
+		default:
+			var servers []string
+			publicKeys := map[string]string{}
+			for _, s := range list[i].Pool { // the least loaded first
+				ip := s.IP.String()
+				publicKeys[ip] = s.PublicKey
+				if len(servers) < nordServers {
+					servers = append(servers, ip)
+				}
+			}
+			failed[key] = n.ports.learnKeys(key, servers, publicKeys)
+		}
 	}
 	return failed
-}
-
-func (nordProvider) tunnel(store.Port, *live) (engine.Config, error) {
-	return engine.Config{}, errNordPorts
 }
 
 func (nordProvider) refused(_ context.Context, _ int, _ *live, err error) (error, bool) {
