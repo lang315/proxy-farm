@@ -80,7 +80,7 @@ func Run(ctx, hurry context.Context, dir string, sb singbox.Source, listen strin
 	mux := http.NewServeMux()
 	rpc.Handle(mux, "login", a.login)
 	rpc.Handle(mux, "logout", p.logout)
-	rpc.Handle(mux, "locations", l.list)
+	rpc.Handle(mux, "locations", p.listLocations)
 	rpc.Handle(mux, "add", p.add)
 	rpc.Handle(mux, "ls", p.list)
 	rpc.Handle(mux, "start", p.start)

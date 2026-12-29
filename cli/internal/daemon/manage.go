@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
@@ -54,22 +55,25 @@ func (s Selection) indexes(all []store.Port) ([]int, error) {
 // Port keeps its Server unless another switched-on Port has taken it or it is
 // not usable. One that waits for its back-off is tried now.
 func (p *ports) start(ctx context.Context, in Selection) ([]Outcome, error) {
-	p.account.tryNow()
-	keys, err := p.needServers(in)
+	concerned, keys, err := p.needServers(in)
 	if err != nil {
 		return nil, err
 	}
 	undiscovered := map[string]error{}
-	if err := p.account.recheck(ctx); err == nil {
-		undiscovered = p.discover(ctx, keys)
-	} else {
-		// The credentials there are may still work.
-		log.Printf("starting Ports all the same: %v", err)
-		for _, key := range keys {
-			undiscovered[key] = err
+	for _, v := range concerned {
+		v.tryNow()
+		own := p.keysOf(v, keys)
+		if err := v.recheck(ctx); err == nil {
+			maps.Copy(undiscovered, p.discover(ctx, own))
+		} else {
+			// The credentials there are may still work.
+			log.Printf("starting Ports all the same: %v", err)
+			for _, key := range own {
+				undiscovered[key] = err
+			}
 		}
+		v.upkeep(ctx)
 	}
-	p.refetchOld(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, err // the client is gone: switch nothing on
 	}
@@ -83,29 +87,32 @@ func (p *ports) start(ctx context.Context, in Selection) ([]Outcome, error) {
 	return out, err
 }
 
-// needServers returns the location_key of each selected Port that is about to
-// start and needs another Server.
-func (p *ports) needServers(in Selection) (keys []string, _ error) {
+// needServers returns the Providers of the selected Ports, and the location_key
+// of each Port that is about to start and needs another Server.
+func (p *ports) needServers(in Selection) (concerned []provider, keys []string, _ error) {
 	a := p.account
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := p.ready(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	selected, err := in.indexes(a.state.Ports)
 	for _, i := range selected {
 		port := a.state.Ports[i]
+		if v := p.provider(port.LocationKey); !slices.Contains(concerned, v) {
+			concerned = append(concerned, v)
+		}
 		if !p.live[port.Number].running() && !slices.Contains(keys, port.LocationKey) &&
 			(held(a.state.Ports, port.Server, port.Number) || !p.usable(a.state, port)) {
 			keys = append(keys, port.LocationKey)
 		}
 	}
-	return keys, err
+	return concerned, keys, err
 }
 
 // switchOn starts the selected Ports that are not online, as far as the limit and
 // the Servers allow. The others are returned as refused; undiscovered says for
-// which Locations HMA could not be asked, and why.
+// which Locations the Provider could not be asked, and why.
 func (p *ports) switchOn(in Selection, undiscovered map[string]error) (runs []started, refused []Outcome, _ error) {
 	a := p.account
 	a.mu.Lock()
@@ -135,6 +142,10 @@ func (p *ports) switchOn(in Selection, undiscovered map[string]error) (runs []st
 		}
 		refuse := func(why string) {
 			refused = append(refused, Outcome{Port: p.row(port), Problem: fmt.Sprintf("Port %d was not started: %s", port.Number, why)})
+		}
+		if err := p.provider(port.LocationKey).ready(); err != nil {
+			refuse(err.Error())
+			continue
 		}
 		takesPlace := !port.On || p.heldBack(port.Number)
 		if takesPlace && on >= p.limit {
@@ -274,7 +285,7 @@ func (p *ports) export(_ context.Context, in ExportRequest) ([]Proxy, error) {
 	return proxies, nil
 }
 
-// logout deletes the secrets, switches every Port off and keeps the Port list.
+// logout deletes the secrets, switches their Ports off and keeps the Port list.
 // It also keeps the fingerprint, so that a later login reuses the same Device.
 func (p *ports) logout(ctx context.Context, _ struct{}) (struct{}, error) {
 	ended, err := p.signOut()
@@ -283,27 +294,4 @@ func (p *ports) logout(ctx context.Context, _ struct{}) (struct{}, error) {
 	}
 	log.Print("signed out")
 	return struct{}{}, wait(ctx, ended)
-}
-
-func (p *ports) signOut() ([]<-chan struct{}, error) {
-	a := p.account
-	a.turn.Lock()
-	defer a.turn.Unlock()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := store.DeleteSecrets(a.dir); err != nil {
-		return nil, err
-	}
-	a.secrets, a.accessToken = store.Secrets{}, ""
-	next := a.state
-	next.Device = nil
-	next.Ports = slices.Clone(next.Ports)
-	var numbers []int
-	for i := range next.Ports {
-		numbers = append(numbers, next.Ports[i].Number)
-		next.Ports[i].On = false
-	}
-	// The Ports stop even if this fails: their credentials are already gone.
-	ended := p.cancelRuns(numbers)
-	return ended, a.save(next)
 }

@@ -9,6 +9,10 @@ import (
 	"path/filepath"
 )
 
+// secretsVersion did not go up with Version, which guards this file too: so there
+// are no two files to migrate, and a crash cannot fall in between.
+const secretsVersion = 1
+
 // Secrets is secrets.json, the only file that holds secrets. It is readable by
 // its owner only and not encrypted.
 type Secrets struct {
@@ -32,14 +36,14 @@ func LoadSecrets(dir string) (Secrets, error) {
 		return s, err
 	}
 	// The decoder's error is left out: it can quote the content.
-	if json.Unmarshal(data, &s) != nil || s.Version != Version {
-		return Secrets{}, fmt.Errorf("%s is not a version %d secrets file; it was left untouched", secretsPath(dir), Version)
+	if json.Unmarshal(data, &s) != nil || s.Version != secretsVersion {
+		return Secrets{}, fmt.Errorf("%s is not a version %d secrets file; it was left untouched", secretsPath(dir), secretsVersion)
 	}
 	return s, nil
 }
 
 func SaveSecrets(dir string, s Secrets) error {
-	s.Version = Version
+	s.Version = secretsVersion
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err

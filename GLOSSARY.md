@@ -25,7 +25,7 @@ _Avoid_: Reconnect, refresh
 ### VPN side
 
 **Provider**:
-A VPN service whose subscription Proxy Farm can use, such as HMA.
+A VPN service whose subscription Proxy Farm can use, such as HMA or NordVPN.
 _Avoid_: Vendor, VPN
 
 **License**:
@@ -36,9 +36,17 @@ _Avoid_: Wallet key, activation code, subscription
 One registration under a **License**, with its own tunnel credentials. The desktop app, the CLI and the HMA app are each a separate **Device**.
 _Avoid_: Machine, client
 
+**NordLynx key**:
+The private key with which a NordVPN subscription builds its tunnels, the same for all its **Ports**. It is **proven** once a tunnel with it has worked.
+_Avoid_: Token, WireGuard key (that is also what each **Server** has)
+
 **Location**:
 A place a **Provider** sells, usually a city, served by a **Server pool**.
 _Avoid_: Target, region, country
+
+**Virtual location**:
+A **Location** whose **Servers** stand in another country than the one it is sold as.
+_Avoid_: Fake location
 
 **Server**:
 One VPN endpoint of a **Location** that a **Port** connects to. Two **Ports** never share a **Server**.
@@ -57,6 +65,10 @@ _Avoid_: Banned, blocked
 **Dead server**:
 A **Server** that does not answer, set aside for a while before it is tried again.
 _Avoid_: Offline, down
+
+**Key lockout**:
+The stop of every NordVPN **Port** after several attempts in a row without a tunnel on a **NordLynx key** that was never proven. Only the user can allow another attempt.
+_Avoid_: Ban, suspension (what it prevents)
 
 **Failover**:
 Moving a **Port** to another **Server** of the same **Location** because its own is dead or refused. Unlike **Change IP**, no user asked for it.

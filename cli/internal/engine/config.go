@@ -21,7 +21,8 @@ const (
 
 // Config is what differs between Ports.
 type Config struct {
-	// The HMA Server and the Device's credentials for it.
+	// The tunnel, which the Provider fills in: an OpenVPN Server and the
+	// credentials for it.
 	Server             string
 	Username, Password string
 	CA                 string // PEM
@@ -36,14 +37,38 @@ type Config struct {
 
 type object = map[string]any
 
-// Render returns the sing-box config. It holds secrets: never store or log it.
-func (c Config) Render() []byte {
+// endpoint is the tunnel part of the config.
+func (c Config) endpoint() object {
 	var ca []string
 	for line := range strings.Lines(c.CA) {
 		if line = strings.TrimSpace(line); line != "" {
 			ca = append(ca, line)
 		}
 	}
+	return object{
+		"type":        "openvpn-client",
+		"tag":         tunnelTag,
+		"system":      false,
+		"server":      c.Server,
+		"server_port": 1194,
+		"network":     "udp",
+		"username":    c.Username,
+		"password":    c.Password,
+		"tls": object{
+			"certificate":            ca,
+			"server_name":            "openvpn.gen-vpn.com",
+			"remote_certificate_tls": "server",
+		},
+		"data_ciphers":          []string{"AES-256-GCM"},
+		"data_ciphers_fallback": "AES-256-GCM",
+		"route_no_pull":         true,
+		"explicit_exit_notify":  2,
+		"mtu":                   1400,
+	}
+}
+
+// Render returns the sing-box config. It holds secrets: never store or log it.
+func (c Config) Render() []byte {
 	data, err := json.Marshal(object{
 		"log": object{"level": "info", "timestamp": true},
 		"dns": object{
@@ -51,26 +76,7 @@ func (c Config) Render() []byte {
 			"final":    dnsTag,
 			"strategy": "ipv4_only",
 		},
-		"endpoints": []object{{
-			"type":        "openvpn-client",
-			"tag":         tunnelTag,
-			"system":      false,
-			"server":      c.Server,
-			"server_port": 1194,
-			"network":     "udp",
-			"username":    c.Username,
-			"password":    c.Password,
-			"tls": object{
-				"certificate":            ca,
-				"server_name":            "openvpn.gen-vpn.com",
-				"remote_certificate_tls": "server",
-			},
-			"data_ciphers":          []string{"AES-256-GCM"},
-			"data_ciphers_fallback": "AES-256-GCM",
-			"route_no_pull":         true,
-			"explicit_exit_notify":  2,
-			"mtu":                   1400,
-		}},
+		"endpoints": []object{c.endpoint()},
 		"inbounds": []object{{
 			"type":        "mixed",
 			"tag":         inboundTag,

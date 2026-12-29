@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/lang315/proxy-farm/cli/internal/engine"
-	"github.com/lang315/proxy-farm/cli/internal/hma"
 	"github.com/lang315/proxy-farm/cli/internal/pace"
 	"github.com/lang315/proxy-farm/cli/internal/pool"
 	"github.com/lang315/proxy-farm/cli/internal/redact"
@@ -44,7 +43,7 @@ const (
 	stateStopped    = "stopped"
 )
 
-const rateLimited = "rate-limited: too many connection attempts in a short time could get the HMA account suspended"
+const rateLimited = "rate-limited: too many connection attempts in a short time could get the account suspended"
 
 // Why a Port failed.
 var (
@@ -89,6 +88,8 @@ type Port struct {
 // account.state.Ports.
 type ports struct {
 	account   *account
+	hma       provider
+	nordvpn   provider // nil: pfarm has no such Provider yet, only a test
 	locations *locations
 	bin       string
 	listen    string // of the proxies; see engine.CheckListen
@@ -205,6 +206,7 @@ func newPorts(ctx context.Context, a *account, l *locations, bin, listen string,
 		health:   pool.NewHealth(),
 		fetch:    a.fetchCredentials,
 	}
+	p.hma = hmaProvider{a, p}
 	a.renewed = p.renewed
 	if o.ExitIPServices != nil {
 		p.services = o.ExitIPServices
@@ -245,8 +247,8 @@ func (p *ports) row(port store.Port) Port {
 	row := Port{Number: port.Number, Location: port.Location, State: stateStopped}
 	if l := p.live[port.Number]; l != nil && port.On {
 		row.State, row.ExitIP, row.LastError = l.state, l.exitIP, l.lastError
-		if d := p.account.state.Device; d != nil && row.LastError == "" {
-			row.LastError = d.Problem // it still works, but not for long
+		if row.LastError == "" {
+			row.LastError = p.provider(port.LocationKey).problem() // it still works
 		}
 		var wait time.Duration
 		switch l.state {
@@ -273,15 +275,16 @@ func (p *ports) add(ctx context.Context, in AddRequest) (AddResult, error) {
 	if in.Count < 1 {
 		return AddResult{}, errors.New("the number of Ports must be at least 1")
 	}
-	p.account.tryNow()
-	location, err := p.locations.find(ctx, in.Location)
+	v := p.provider(in.Location)
+	v.tryNow()
+	location, err := p.find(ctx, in.Location)
 	if err != nil {
 		return AddResult{}, err
 	}
 	if err := p.discover(ctx, []string{location.Key})[location.Key]; err != nil {
 		return AddResult{}, err
 	}
-	p.refetchOld(ctx)
+	v.upkeep(ctx)
 	if err := ctx.Err(); err != nil {
 		return AddResult{}, err // the client is gone: add nothing
 	}
@@ -295,11 +298,11 @@ func (p *ports) add(ctx context.Context, in AddRequest) (AddResult, error) {
 
 // create stores up to count new Ports on free Servers and starts them. With
 // fewer, short says why; with none, that is the error.
-func (p *ports) create(location hma.Location, count int) (runs []started, short string, _ error) {
+func (p *ports) create(location store.Location, count int) (runs []started, short string, _ error) {
 	a := p.account
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := p.ready(); err != nil {
+	if err := cmp.Or(p.ready(), p.provider(location.Key).ready()); err != nil {
 		return nil, "", err
 	}
 	next := a.state
@@ -344,12 +347,12 @@ func (p *ports) create(location hma.Location, count int) (runs []started, short 
 	return runs, short, nil
 }
 
-// ready says why no Port can be started now. It needs account.mu.
+// ready says why no Port of any Provider can be started now. It needs account.mu.
 func (p *ports) ready() error {
 	if p.ctx.Err() != nil {
 		return errors.New("pfarm serve is stopping")
 	}
-	if !p.account.signedIn() { // possibly signed out a moment ago
+	if !slices.ContainsFunc(p.providers(), func(v provider) bool { return v.ready() == nil }) {
 		return errNotSignedIn
 	}
 	return nil
@@ -376,7 +379,7 @@ type started struct {
 
 // launch begins a new run of a Port. The one before it has ended or been
 // cancelled; the new one waits until that process is gone, so a Port never has
-// two. It needs account.mu, under which ready said yes.
+// two. It needs account.mu, under which its Provider was ready.
 func (p *ports) launch(port store.Port) started {
 	ctx, cancel := context.WithCancel(p.ctx)
 	l := &live{state: stateQueued, ctx: ctx, cancel: cancel, settled: make(chan struct{}), done: make(chan struct{})}
@@ -437,8 +440,10 @@ func (p *ports) keep(ctx context.Context, number int, l *live, hold func() error
 	for {
 		err := hold()
 		if errors.Is(err, errRefused) {
+			var v provider
+			p.set(func() { v = p.providerOf(number) })
 			var again bool
-			if err, again = p.refused(ctx, number, l, err); again {
+			if err, again = v.refused(ctx, number, l, err); again {
 				log.Printf("Port %d tries the new credentials", number)
 				continue
 			}
@@ -573,7 +578,7 @@ func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engin
 	if !engine.PortFree(port.Number) {
 		return nil, config, errPortTaken
 	}
-	device, secrets, err := p.credentials(l)
+	config, err = p.provider(port.LocationKey).tunnel(port, l)
 	if err != nil {
 		return nil, config, err
 	}
@@ -585,11 +590,10 @@ func (p *ports) connect(ctx context.Context, port store.Port, l *live) (_ *engin
 	key := make([]byte, 32)
 	cryptorand.Read(key) // never fails
 	controlSecret := hex.EncodeToString(key)
-	config = engine.Config{
-		Server: port.Server, Username: device.UDID, Password: secrets.DevicePassword, CA: device.CA,
-		Listen: p.listen, Port: port.Number, ProxyUser: proxyUser, ProxyPassword: secrets.ProxyPassword,
-		ControlPort: controlPort, ControlSecret: controlSecret,
-	}
+	_, secrets := p.account.snapshot()
+	config.Listen, config.Port = p.listen, port.Number
+	config.ProxyUser, config.ProxyPassword = proxyUser, secrets.ProxyPassword
+	config.ControlPort, config.ControlSecret = controlPort, controlSecret
 	process, err := engine.Start(p.bin, config.Render(), p.processes)
 	if err != nil {
 		return nil, config, err

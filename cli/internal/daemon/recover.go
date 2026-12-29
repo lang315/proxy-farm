@@ -18,10 +18,11 @@ func (p *ports) recover() {
 	all := slices.SortedFunc(slices.Values(a.state.Ports), func(a, b store.Port) int { return cmp.Compare(a.Number, b.Number) })
 	started := 0
 	for _, port := range all {
+		signedOut := p.provider(port.LocationKey).ready()
 		switch {
 		case !port.On:
-		case !a.signedIn():
-			p.holdBack(port, errNotSignedIn.Error())
+		case signedOut != nil:
+			p.holdBack(port, signedOut.Error())
 		case started == p.limit:
 			p.holdBack(port, p.full())
 		default:

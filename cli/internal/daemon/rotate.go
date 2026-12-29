@@ -10,12 +10,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/lang315/proxy-farm/cli/internal/hma"
 	"github.com/lang315/proxy-farm/cli/internal/pool"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
-// How many other Locations one rotation may ask HMA about. The HMA app asks about
+// How many other Locations one rotation may ask about. The HMA app asks about
 // one when it connects, and nobody may sweep the map.
 const maxOtherLocations = 3
 
@@ -46,9 +45,10 @@ func (p *ports) rotate(ctx context.Context, in RotateRequest) (RotateResult, err
 		return RotateResult{}, err
 	}
 	defer p.set(func() { delete(p.rotating, number) })
-	p.account.tryNow()
-	// The connection there is may be the last one that HMA allows.
-	if err := p.account.recheck(ctx); err != nil {
+	v := p.provider(port.LocationKey)
+	v.tryNow()
+	// The connection there is may be the last one that the Provider allows.
+	if err := v.recheck(ctx); err != nil {
 		return RotateResult{}, fmt.Errorf("Port %d is left as it is: %w", number, err)
 	}
 
@@ -60,7 +60,7 @@ func (p *ports) rotate(ctx context.Context, in RotateRequest) (RotateResult, err
 	}
 	full := port.Location + " has no other free Server at the moment"
 	if err == nil && !found && in.SameCountry && undiscovered == nil {
-		var others []hma.Location
+		var others []store.Location
 		if others, err = p.sameCountry(ctx, port.LocationKey); err != nil {
 			return RotateResult{}, fmt.Errorf("Port %d is left as it is: %w", number, err)
 		}
@@ -134,16 +134,16 @@ func (p *ports) beginRotate(number int) (store.Port, *live, error) {
 
 // sameCountry returns the next few Locations of the country after the one with
 // this key, in the order of the list, so that rotations go round the country.
-func (p *ports) sameCountry(ctx context.Context, key string) ([]hma.Location, error) {
-	all, _, err := p.locations.all(ctx)
+func (p *ports) sameCountry(ctx context.Context, key string) ([]store.Location, error) {
+	all, _, err := p.provider(key).locations(ctx)
 	if err != nil {
 		return nil, err
 	}
-	own := slices.IndexFunc(all, func(l hma.Location) bool { return l.Key == key })
+	own := slices.IndexFunc(all, func(l store.Location) bool { return l.Key == key })
 	if own < 0 {
-		return nil, errors.New("HMA no longer lists its Location")
+		return nil, errors.New("its Location is no longer listed")
 	}
-	var others []hma.Location
+	var others []store.Location
 	for _, l := range slices.Concat(all[own+1:], all[:own]) {
 		if l.CountryCode == all[own].CountryCode && len(others) < maxOtherLocations {
 			others = append(others, l)
@@ -156,7 +156,7 @@ func (p *ports) sameCountry(ctx context.Context, key string) ([]hma.Location, er
 // the Port's Location or of another one.
 // One hold of account.mu covers the choice and the change, so no other Port can
 // take the Server, and a stop or rm since beginRotate wins.
-func (p *ports) move(ctx context.Context, number int, run *live, to *hma.Location) (_ started, old string, found bool, _ error) {
+func (p *ports) move(ctx context.Context, number int, run *live, to *store.Location) (_ started, old string, found bool, _ error) {
 	p.account.mu.Lock()
 	defer p.account.mu.Unlock()
 	if err := cmp.Or(ctx.Err(), p.ready()); err != nil {
@@ -192,7 +192,7 @@ func (p *ports) move(ctx context.Context, number int, run *live, to *hma.Locatio
 }
 
 // nextServer returns the first free usable Server after the Port's own, in
-// HMA's order. Unlike free, which prefers the last one that worked, this goes
+// the Provider's order. Unlike free, which prefers the last one that worked, this goes
 // round the whole pool instead of back and forth between two.
 func (p *ports) nextServer(state store.State, port store.Port) (string, bool) {
 	now := time.Now()

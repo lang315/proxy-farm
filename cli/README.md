@@ -265,6 +265,9 @@ that includes it can read them.
 and the Device identity, so that the next `login` reuses the same slot; the proxy
 password is new after that.
 
+A newer `pfarm` brings `state.json` up to date when `serve` starts. An older one then
+refuses the file and leaves it as it is.
+
 [PRIVACY.md](../PRIVACY.md#pfarm-command-line) lists every service `pfarm` contacts.
 
 ## Run it as a service

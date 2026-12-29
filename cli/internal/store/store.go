@@ -10,11 +10,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
-// Version is the schema version of state.json. Changing the shape of State
-// needs a higher number and a migration in Load.
-const Version = 1
+// Version is the schema version of state.json. Changing the shape of State or
+// Secrets needs a higher number and a migration in Load: serve reads this file
+// before any other, so the version keeps an older pfarm away from all of them.
+//
+// Version 2 has the shape of version 1, but its Ports may belong to another
+// Provider than HMA, which a pfarm from before would take for HMA's.
+const Version = 2
 
 type State struct {
 	Version int `json:"version"`
@@ -23,7 +28,7 @@ type State struct {
 	Fingerprint string  `json:"fingerprint,omitempty"`
 	Device      *Device `json:"device,omitempty"` // nil when signed out
 	Ports       []Port  `json:"ports,omitempty"`
-	// Pools are the known Servers of the Locations in use, by hma.Location.Key.
+	// Pools are the known Servers of the Locations in use, by Location.Key.
 	Pools map[string][]Server `json:"pools,omitempty"`
 	// AttemptsFullAt is when the bucket of connection attempts is full again, in
 	// Unix ms; see pace.Bucket. It outlives serve, so that a crash loop cannot
@@ -34,7 +39,7 @@ type State struct {
 // Port is what survives a restart of serve.
 type Port struct {
 	Number      int    `json:"number"`   // for life
-	Location    string `json:"location"` // hma.Location.Name
+	Location    string `json:"location"` // Location.Name
 	LocationKey string `json:"locationKey"`
 	Server      string `json:"server"` // IPv4 address
 	Proven      bool   `json:"proven"` // it was online on this Server
@@ -44,9 +49,30 @@ type Port struct {
 // Server is one VPN server of a Location. The times are Unix ms, 0 for never.
 type Server struct {
 	IP        string `json:"ip"`
-	SeenAt    int64  `json:"seenAt"` // in an answer of HMA
+	SeenAt    int64  `json:"seenAt"` // in an answer of the Provider
 	OKAt      int64  `json:"okAt,omitempty"`
 	RefusedAt int64  `json:"refusedAt,omitempty"`
+	// PublicKey is the Server's own WireGuard key; empty for one of HMA's.
+	PublicKey string `json:"publicKey,omitempty"`
+}
+
+// Location is one city that a Provider sells.
+type Location struct {
+	// Name is what the user types. It stands for one Location of one Provider.
+	Name        string `json:"name"`
+	Key         string `json:"key"` // the Provider's own name for it
+	Country     string `json:"country"`
+	CountryCode string `json:"countryCode"`
+	City        string `json:"city"`
+}
+
+// Matches reports whether filter is the country code, or begins a word of the
+// country name or city; case is ignored. Any other substring would make "us"
+// list Australia and Russia. An empty filter matches everything.
+func (l Location) Matches(filter string) bool {
+	f := strings.ToLower(strings.TrimSpace(filter))
+	wordStart := func(s string) bool { return strings.Contains(" "+strings.ToLower(s), " "+f) }
+	return f == "" || strings.EqualFold(l.CountryCode, f) || wordStart(l.Country) || wordStart(l.City)
 }
 
 // Device is the non-secret part of the registration under the License.
@@ -109,7 +135,8 @@ func Check(dir string) error {
 	return nil
 }
 
-// Load reads state.json. A file it does not understand is an error and is never
+// Load reads state.json and brings an older version up to date in memory; the
+// next Save writes it. A file it does not understand is an error and is never
 // rewritten.
 func Load(dir string) (State, error) {
 	path := filepath.Join(dir, "state.json")
@@ -128,12 +155,13 @@ func Load(dir string) (State, error) {
 	if err := json.Unmarshal(data, &head); err != nil {
 		return s, fmt.Errorf("%s is not valid (%w); the file was left untouched", path, err)
 	}
-	if head.Version != Version {
-		return s, fmt.Errorf("%s has version %d, this pfarm reads version %d; the file was left untouched", path, head.Version, Version)
+	if head.Version < 1 || head.Version > Version {
+		return s, fmt.Errorf("%s has version %d, this pfarm reads versions 1 to %d; the file was left untouched", path, head.Version, Version)
 	}
 	if err := json.Unmarshal(data, &s); err != nil {
 		return s, fmt.Errorf("%s is not valid (%w); the file was left untouched", path, err)
 	}
+	s.Version = Version
 	return s, nil
 }
 
