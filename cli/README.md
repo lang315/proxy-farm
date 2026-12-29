@@ -108,8 +108,9 @@ not after a restart either. Check that
 Then allow **one** more attempt with `pfarm start <port number>` (with `all` it is one too),
 `pfarm rotate <port number>` or `pfarm login nordvpn`. If it works, the other Ports follow
 by themselves. `pfarm add` does not allow one, nor does a command that starts no Port, for
-example because no Server is free. Another key starts with 3 attempts of its own, and each
-key keeps its count when you change between them.
+example because no Server is free. While the last allowed attempt is under way, `rotate`
+refuses to move a NordVPN Port, because that could end the attempt. Another key starts with
+3 attempts of its own, and each key keeps its count when you change between them.
 
 Every attempt counts for which sing-box was started: also one that you stop, one that
 `pfarm serve` ends in the middle of, and one during a network outage, because `pfarm` cannot

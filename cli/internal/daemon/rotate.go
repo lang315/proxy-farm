@@ -169,6 +169,9 @@ func (p *ports) move(ctx context.Context, number int, run *live, to *store.Locat
 	if to != nil {
 		port.Location, port.LocationKey = to.Name, to.Key
 	}
+	if errors.Is(p.provider(port.LocationKey).held(), errKeyBusy) {
+		return started{}, "", false, fmt.Errorf("Port %d is left as it is: the last attempt that the NordLynx key is allowed is under way, and a move could end it; wait for it (see: pfarm ls), then rotate again", number)
+	}
 	server, found := p.nextServer(p.account.state, port)
 	if !found {
 		return started{}, "", false, nil

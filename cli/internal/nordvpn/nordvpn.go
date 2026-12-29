@@ -101,7 +101,11 @@ func (c *Client) Exchange(ctx context.Context, token string) (string, error) {
 	redact.Add(answer.Key)
 	// Nord hands out the key of an ended subscription too, but its Servers never
 	// answer it.
-	if c.ended(ctx, basic) {
+	ended := c.ended(ctx, basic)
+	if err := ctx.Err(); err != nil {
+		return "", err // the user gave up, which must not pass for an unreadable list
+	}
+	if ended {
 		return "", ErrExpired
 	}
 	return answer.Key, nil

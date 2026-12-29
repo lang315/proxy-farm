@@ -1,6 +1,7 @@
 package nordvpn
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -117,5 +118,27 @@ func TestShapes(t *testing.T) {
 	}
 	if !IsKey(key) || IsKey(key[:43]) || IsKey(token) || IsKey(strings.Repeat("a", 44)) || IsKey("") {
 		t.Error("IsKey")
+	}
+}
+
+// Who gives up between the two requests is not signed in: whether the subscription
+// has ended was not looked at.
+func TestExchangeInterrupted(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == servicesPath {
+			cancel()
+			<-r.Context().Done()
+			return
+		}
+		io.WriteString(w, `{"nordlynx_private_key":"`+key+`"}`)
+	}))
+	defer server.Close()
+	client, err := New(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := client.Exchange(ctx, token); got != "" || !errors.Is(err, context.Canceled) {
+		t.Errorf("Exchange = %q, %v", got, err)
 	}
 }

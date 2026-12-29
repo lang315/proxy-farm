@@ -847,3 +847,28 @@ func TestLockoutDuringCommand(t *testing.T) {
 		}
 	})
 }
+
+// A move would end the last allowed attempt, and so lock a key that is about to
+// prove itself.
+func TestRotateDuringLastAttempt(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		n := newNordNet(t, 1)
+		defer n.close()
+		n.answer(true)
+		n.set(func() {
+			n.account.state = n.account.withNordKey(n.account.nordKeyID(), store.NordKey{Attempts: unprovenAttempts - 1})
+		})
+		n.run(t, 1)
+		synctest.Wait()
+		n.wantHeld(t, "under way", errKeyBusy)
+		_, err := n.rotate(t.Context(), RotateRequest{Number: 1})
+		if err == nil || !strings.Contains(err.Error(), "Port 1 is left as it is") || !strings.Contains(err.Error(), "under way") {
+			t.Errorf("rotate = %v", err)
+		}
+		time.Sleep(time.Minute)
+		n.wantStarts(t, "the attempt goes on", 1, stateOnline, "")
+		if got := n.state().Ports[0].Server; got != "192.0.2.1" {
+			t.Errorf("Server = %s", got)
+		}
+	})
+}
