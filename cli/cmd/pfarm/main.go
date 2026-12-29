@@ -58,8 +58,13 @@ Commands:
                 list the Locations; filter by country code, or by the start of a
                 word of the country or city; SERVERS is how many pfarm knows
                 there, "?" before the first Port
-  login         sign in with an HMA license key, asked for or read from standard input
-  logout        stop all Ports and delete the license key and credentials
+  login [hma|nordvpn]
+                sign in, to HMA if not named, with its license key, or to
+                NordVPN with an access token of your Nord Account or your
+                NordLynx private key; asked for or read from standard input
+  logout [hma|nordvpn]
+                stop the Ports of one Provider and delete its sign-in; without a
+                name, of the only one signed in to
   help          show this text
 
 Flags of serve:
@@ -132,7 +137,7 @@ func run(args []string) error {
 		return errUsage
 	}
 	flags.Usage = func() {}
-	takesArgument := slices.Contains([]string{"locations", "add", "start", "stop", "rm", "rotate"}, command)
+	takesArgument := slices.Contains([]string{"locations", "add", "start", "stop", "rm", "rotate", "login", "logout"}, command)
 	err := flags.Parse(args[1:])
 	if err == nil && takesArgument && flags.NArg() > 0 {
 		// Flag parsing stops at the argument; flags may follow it too.
@@ -146,6 +151,10 @@ func run(args []string) error {
 		return errUsage
 	}
 	switch command {
+	case "login", "logout":
+		if !slices.Contains([]string{"", daemon.HMA, daemon.NordVPN}, argument) {
+			return errUsage // without the argument: it may be a key
+		}
 	case "serve":
 		if maxPorts < 1 {
 			return errUsage
@@ -179,9 +188,9 @@ func run(args []string) error {
 	case "serve":
 		return serve(dir, singbox.Source{Path: singboxPath, Release: release()}, listen, maxPorts)
 	case "login":
-		return login(dir)
+		return login(dir, argument)
 	case "logout":
-		return logout(dir)
+		return logout(dir, argument)
 	case "locations":
 		return locations(dir, argument, asJSON)
 	case "add":

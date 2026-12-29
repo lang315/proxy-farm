@@ -52,18 +52,13 @@ const nordvpnPrefix = "nordvpn:"
 
 // provider says whose a Location is, by its key or by its name.
 func (p *ports) provider(location string) provider {
-	if p.nordvpn != nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(location)), nordvpnPrefix) {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(location)), nordvpnPrefix) {
 		return p.nordvpn
 	}
 	return p.hma
 }
 
-func (p *ports) providers() []provider {
-	if p.nordvpn == nil {
-		return []provider{p.hma}
-	}
-	return []provider{p.hma, p.nordvpn}
-}
+func (p *ports) providers() []provider { return []provider{p.hma, p.nordvpn} }
 
 // providerOf needs account.mu.
 func (p *ports) providerOf(number int) provider { return p.provider(p.port(number).LocationKey) }

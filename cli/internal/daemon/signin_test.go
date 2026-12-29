@@ -307,7 +307,7 @@ func TestLogoutMeanwhile(t *testing.T) {
 		b.mu.Unlock()
 	}
 	wg.Go(func() {
-		if _, err := p.signOut(); err != nil {
+		if _, _, err := p.signOut(""); err != nil {
 			t.Error(err)
 		}
 	})
@@ -489,4 +489,42 @@ func TestAddInterrupted(t *testing.T) {
 	if out, err := p.add(ctx, AddRequest{"loc", 1}); ctx.Err() == nil || !errors.Is(err, context.Canceled) || len(b.state.Ports) != 0 {
 		t.Errorf("add = %+v, %v; Ports %+v", out, err, b.state.Ports)
 	}
+}
+
+// HMA's sign-in and NordVPN's are in one file: whatever writes one keeps the
+// other.
+func TestSecretsOfBothProviders(t *testing.T) {
+	b := newBackend(t)
+	nordKey := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	before := b.secrets
+	if _, err := b.loginNordVPN(t.Context(), LoginRequest{Key: nordKey}); err != nil {
+		t.Fatal(err)
+	}
+	kept := func(what string) {
+		t.Helper()
+		s, err := store.LoadSecrets(b.dir)
+		if err != nil || s != b.secrets || s.NordLynxKey != nordKey || s.LicenseKey != "TEST00" || s.ProxyPassword == "" {
+			t.Errorf("%s: secrets = %+v, %v", what, s, err)
+		}
+	}
+	kept("login to NordVPN")
+	if b.secrets.DevicePassword != before.DevicePassword || b.secrets.RefreshToken != before.RefreshToken {
+		t.Errorf("secrets = %+v", b.secrets)
+	}
+	b.token(t, "")
+	kept("renewal")
+	if err := b.fetchCredentials(t.Context(), func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	kept("new credentials")
+	b.status["renew"], b.device = 410, newDevice
+	b.token(t, b.accessToken)
+	if b.state.Device.UDID != newDevice {
+		t.Fatalf("device = %+v", b.state.Device)
+	}
+	kept("another Device")
+	if _, err := b.login(t.Context(), LoginRequest{Key: "TEST00"}); err != nil {
+		t.Fatal(err)
+	}
+	kept("login to HMA")
 }

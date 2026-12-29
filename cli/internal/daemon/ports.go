@@ -89,7 +89,7 @@ type Port struct {
 type ports struct {
 	account   *account
 	hma       provider
-	nordvpn   provider // nil: pfarm has no such Provider yet, only a test
+	nordvpn   provider
 	locations *locations
 	bin       string
 	listen    string // of the proxies; see engine.CheckListen
@@ -206,7 +206,7 @@ func newPorts(ctx context.Context, a *account, l *locations, bin, listen string,
 		health:   pool.NewHealth(),
 		fetch:    a.fetchCredentials,
 	}
-	p.hma = hmaProvider{a, p}
+	p.hma, p.nordvpn = hmaProvider{a, p}, nordProvider{a}
 	a.renewed = p.renewed
 	if o.ExitIPServices != nil {
 		p.services = o.ExitIPServices

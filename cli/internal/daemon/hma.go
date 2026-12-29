@@ -11,7 +11,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
@@ -132,30 +131,4 @@ func (l *locations) all(ctx context.Context) ([]store.Location, string, error) {
 		log.Printf("cannot save the Location list: %v", err)
 	}
 	return list, "", nil
-}
-
-// signOut deletes the sign-in and switches HMA's Ports off, no others.
-func (p *ports) signOut() ([]<-chan struct{}, error) {
-	a := p.account
-	a.turn.Lock()
-	defer a.turn.Unlock()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := store.DeleteSecrets(a.dir); err != nil {
-		return nil, err
-	}
-	a.secrets, a.accessToken = store.Secrets{}, ""
-	next := a.state
-	next.Device = nil
-	next.Ports = slices.Clone(next.Ports)
-	var numbers []int
-	for i, port := range next.Ports {
-		if p.provider(port.LocationKey) == p.hma {
-			numbers = append(numbers, port.Number)
-			next.Ports[i].On = false
-		}
-	}
-	// The Ports stop even if this fails: their credentials are already gone.
-	ended := p.cancelRuns(numbers)
-	return ended, a.save(next)
 }

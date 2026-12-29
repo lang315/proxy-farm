@@ -57,9 +57,12 @@ func (p *ports) listLocations(ctx context.Context, in LocationsRequest) (Locatio
 // find returns the Location with exactly this name. Any other text is an error
 // that lists close matches: a guess could pick the wrong country.
 func (p *ports) find(ctx context.Context, name string) (store.Location, error) {
-	all, _, err := p.provider(name).locations(ctx)
+	all, warning, err := p.provider(name).locations(ctx)
 	if err != nil {
 		return store.Location{}, err
+	}
+	if len(all) == 0 && warning != "" {
+		return store.Location{}, errors.New(warning)
 	}
 	name = strings.TrimSpace(name)
 	for _, location := range all {

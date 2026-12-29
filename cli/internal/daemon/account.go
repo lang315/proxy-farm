@@ -11,24 +11,30 @@ import (
 	"time"
 
 	"github.com/lang315/proxy-farm/cli/internal/hma"
+	"github.com/lang315/proxy-farm/cli/internal/nordvpn"
 	"github.com/lang315/proxy-farm/cli/internal/redact"
 	"github.com/lang315/proxy-farm/cli/internal/store"
 )
 
 var errNotSignedIn = errors.New("not signed in; run: pfarm login")
 
-// LoginRequest carries the license key to serve over the owner-only socket.
+// LoginRequest carries the license key, or for NordVPN the access token or
+// NordLynx key, to serve over the owner-only socket.
 type LoginRequest struct {
 	Key string `json:"key"`
 }
 
 type account struct {
-	dir string
-	hma *hma.Client
+	dir  string
+	hma  *hma.Client
+	nord *nordvpn.Client // set by Run
 
 	// turn makes login, logout and renewing the sign-in take turns; it is held while
 	// HMA answers. Take it before mu.
 	turn sync.Mutex
+	// nordTurn does the same for NordVPN, so that neither waits for the other's
+	// service. Take it before turn.
+	nordTurn sync.Mutex
 
 	// mu guards everything in serve that changes: the fields below and the live
 	// Ports. It is never held while waiting for the network or a process. The
@@ -53,7 +59,7 @@ func openAccount(dir string, state store.State, hmaURL string) (*account, error)
 	if err != nil {
 		return nil, err
 	}
-	redact.Add(secrets.LicenseKey, secrets.DevicePassword, secrets.ProxyPassword)
+	redact.Add(secrets.LicenseKey, secrets.DevicePassword, secrets.ProxyPassword, secrets.NordLynxKey)
 	redact.AddToken(secrets.RefreshToken)
 	if d := state.Device; d != nil {
 		redact.Add(d.UDID, d.ContainerID)
@@ -125,7 +131,9 @@ func (a *account) register(ctx context.Context, key string) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	secrets := store.Secrets{LicenseKey: key, DevicePassword: password, RefreshToken: r.RefreshToken, ProxyPassword: cmp.Or(a.secrets.ProxyPassword, rand.Text())}
+	secrets := a.secrets // with the other Provider's
+	secrets.LicenseKey, secrets.DevicePassword, secrets.RefreshToken = key, password, r.RefreshToken
+	secrets.ProxyPassword = cmp.Or(secrets.ProxyPassword, rand.Text())
 	redact.Add(secrets.ProxyPassword)
 	device := store.Device{Tenant: r.Tenant, ContainerID: r.ContainerID, UDID: r.DeviceUDID, CA: ca, CredentialsAt: time.Now().UnixMilli()}
 	if err := a.adopt(secrets, device); err != nil {

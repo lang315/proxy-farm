@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/lang315/proxy-farm/cli/internal/engine"
+	"github.com/lang315/proxy-farm/cli/internal/nordvpn"
 	"github.com/lang315/proxy-farm/cli/internal/redact"
 	"github.com/lang315/proxy-farm/cli/internal/rpc"
 	"github.com/lang315/proxy-farm/cli/internal/singbox"
@@ -20,6 +21,7 @@ import (
 // them (cmd/pfarm/release.go), so they cannot weaken the account protection.
 type Options struct {
 	HMAURL         string   // the fake backend; see hma.New
+	NordVPNURL     string   // the fake backend; see nordvpn.New
 	ExitIPServices []string // instead of engine.ExitIPServices
 	FirstPort      int      // instead of 31001
 	Speed          int      // divides the waits between connections and for them
@@ -73,6 +75,9 @@ func Run(ctx, hurry context.Context, dir string, sb singbox.Source, listen strin
 	if err != nil {
 		return err
 	}
+	if a.nord, err = nordvpn.New(o.NordVPNURL); err != nil {
+		return err
+	}
 	l := &locations{account: a}
 	p := newPorts(ctx, a, l, bin, listen, maxPorts, o)
 	p.processes = processes
@@ -80,6 +85,10 @@ func Run(ctx, hurry context.Context, dir string, sb singbox.Source, listen strin
 	mux := http.NewServeMux()
 	rpc.Handle(mux, "login", a.login)
 	rpc.Handle(mux, "logout", p.logout)
+	// Names of their own: a serve from before NordVPN ignores fields it does not
+	// know, and would send a Nord token to HMA, or sign out of HMA instead.
+	rpc.Handle(mux, "login-nordvpn", a.loginNordVPN)
+	rpc.Handle(mux, "logout-nordvpn", p.logoutNordVPN)
 	rpc.Handle(mux, "locations", p.listLocations)
 	rpc.Handle(mux, "add", p.add)
 	rpc.Handle(mux, "ls", p.list)

@@ -142,7 +142,7 @@ func TestSignedOutOfOneProvider(t *testing.T) {
 		n.run(1)
 		n.run(2)
 		time.Sleep(10 * time.Second)
-		if _, err := n.signOut(); err != nil {
+		if _, _, err := n.signOut(HMA); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()

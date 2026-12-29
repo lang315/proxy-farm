@@ -63,6 +63,34 @@ the token about twice a day, and the Device password when it is 7 days old and e
 is off, or when Servers refuse it. If you remove the Device from your HMA license, `pfarm`
 registers again and its Ports reconnect.
 
+### NordVPN
+
+You can also sign in to NordVPN, beside HMA or on its own. **So far that is all**:
+listing NordVPN's Locations and adding Ports there are not in this version yet.
+
+```bash
+pfarm login nordvpn                        # asks without showing it
+pfarm login nordvpn < /path/to/token-file  # or reads it from standard input
+```
+
+It takes an access token of your Nord Account (NordVPN, Advanced settings, Get access
+token), which is 64 hex digits, or your NordLynx private key, 44 characters of base64.
+A token is used once, to ask NordVPN for the key and whether the subscription is still
+running, and is not stored. Only the key is, and it does not expire, so there is nothing
+to renew. A key is stored as it is, without any call to NordVPN. A sign-in that fails
+leaves the one before it in place.
+
+```bash
+pfarm logout nordvpn   # or: pfarm logout hma
+```
+
+This stops the Ports of that one and deletes its sign-in; the other goes on as before,
+with the same proxy password. Without a name, `pfarm logout` signs out of the only one you
+are signed in to, and with two it asks you to name one. `pfarm login` without a name is
+HMA.
+
+### Renewal
+
 If HMA refuses to renew the sign-in, for example because the subscription has ended,
 `pfarm ls` says so. Ports that are online stay online as long as HMA lets them. `pfarm`
 itself asks again only every 6 hours; `pfarm start all` tries at once, and so does
@@ -257,13 +285,14 @@ API stay local whatever you choose.
 (`processes.json`), the Location list and sing-box.
 
 **The secrets are not encrypted.** `secrets.json` holds your license key, the Device
-password, a sign-in token and the proxy password, protected only by file permissions
+password, a sign-in token, your NordLynx private key and the proxy password, protected only by file permissions
 (`0600`). Root, anyone who can act as your user, and anyone with a backup or disk image
 that includes it can read them.
 
-`pfarm logout` stops all Ports and deletes `secrets.json`. It keeps the list of Ports
-and the Device identity, so that the next `login` reuses the same slot; the proxy
-password is new after that.
+`pfarm logout` stops the Ports of the Provider you sign out of and deletes its secrets.
+It keeps the list of Ports and, for HMA, the Device identity, so that the next `login`
+reuses the same slot. The last sign-out deletes `secrets.json`; the proxy password is new
+after that.
 
 A newer `pfarm` brings `state.json` up to date when `serve` starts. An older one then
 refuses the file and leaves it as it is.

@@ -285,13 +285,98 @@ func (p *ports) export(_ context.Context, in ExportRequest) ([]Proxy, error) {
 	return proxies, nil
 }
 
-// logout deletes the secrets, switches their Ports off and keeps the Port list.
-// It also keeps the fingerprint, so that a later login reuses the same Device.
-func (p *ports) logout(ctx context.Context, _ struct{}) (struct{}, error) {
-	ended, err := p.signOut()
+// The names of the Providers, as the commands take them.
+const (
+	HMA     = "hma"
+	NordVPN = "nordvpn"
+)
+
+// LogoutRequest names the Provider to sign out of; empty is the only one that
+// is signed in to.
+type LogoutRequest struct {
+	Provider string `json:"provider,omitempty"`
+}
+
+// LogoutResult also says whether a sign-in of the other Provider remains. A
+// serve from before NordVPN leaves both empty.
+type LogoutResult struct {
+	Provider  string `json:"provider,omitempty"` // signed out of
+	Remaining bool   `json:"remaining,omitempty"`
+}
+
+func (p *ports) logout(ctx context.Context, in LogoutRequest) (LogoutResult, error) {
+	out, ended, err := p.signOut(in.Provider)
 	if err != nil {
-		return struct{}{}, err
+		return out, err
 	}
 	log.Print("signed out")
-	return struct{}{}, wait(ctx, ended)
+	return out, wait(ctx, ended)
+}
+
+func (p *ports) logoutNordVPN(ctx context.Context, _ struct{}) (LogoutResult, error) {
+	return p.logout(ctx, LogoutRequest{Provider: NordVPN})
+}
+
+// signOut deletes the sign-in of one Provider and switches its Ports off, and
+// keeps the list of Ports. The proxy password is shared, so it goes with the
+// last sign-in. The fingerprint stays, so that a later login to HMA reuses the
+// same Device.
+func (p *ports) signOut(name string) (out LogoutResult, ended []<-chan struct{}, _ error) {
+	a := p.account
+	a.nordTurn.Lock()
+	defer a.nordTurn.Unlock()
+	a.turn.Lock()
+	defer a.turn.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if name == "" {
+		name = HMA
+		if a.secrets.NordLynxKey != "" {
+			if a.signedIn() {
+				return out, nil, errors.New("signed in to HMA and to NordVPN; name one: pfarm logout hma, or pfarm logout nordvpn")
+			}
+			name = NordVPN
+		}
+	}
+	kept, next := a.secrets, a.state
+	v := p.hma
+	switch name {
+	case HMA:
+		kept.LicenseKey, kept.DevicePassword, kept.RefreshToken = "", "", ""
+		next.Device = nil
+	case NordVPN:
+		kept.NordLynxKey, v = "", p.nordvpn
+	default:
+		return out, nil, errors.New("there is no such Provider")
+	}
+	out.Provider = name
+	out.Remaining = kept.LicenseKey != "" || kept.NordLynxKey != ""
+	if out.Remaining {
+		if err := store.SaveSecrets(a.dir, kept); err != nil {
+			return out, nil, err
+		}
+		if err := store.DeleteSecretCopies(a.dir); err != nil {
+			return out, nil, err
+		}
+	} else {
+		if err := store.DeleteSecrets(a.dir); err != nil {
+			return out, nil, err
+		}
+		kept = store.Secrets{}
+	}
+	a.secrets = kept
+	if name == HMA {
+		a.accessToken = ""
+	}
+	next.Ports = slices.Clone(next.Ports)
+	var numbers []int
+	for i, port := range next.Ports {
+		if p.provider(port.LocationKey) == v {
+			numbers = append(numbers, port.Number)
+			next.Ports[i].On = false
+		}
+	}
+	// The Ports stop even if this fails: their credentials are already gone.
+	ended = p.cancelRuns(numbers)
+	return out, ended, a.save(next)
 }

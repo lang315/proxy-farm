@@ -21,6 +21,7 @@ type Secrets struct {
 	DevicePassword string `json:"devicePassword"`
 	RefreshToken   string `json:"refreshToken"`
 	ProxyPassword  string `json:"proxyPassword,omitempty"` // of every Port
+	NordLynxKey    string `json:"nordlynxKey,omitempty"`   // NordVPN's sign-in
 }
 
 func secretsPath(dir string) string { return filepath.Join(dir, "secrets.json") }
@@ -52,13 +53,18 @@ func SaveSecrets(dir string, s Secrets) error {
 }
 
 // DeleteSecrets also removes the temporary copies a crash during a write leaves.
-func DeleteSecrets(dir string) error {
+func DeleteSecrets(dir string) error { return removeAll(dir, "secrets.json*") }
+
+// DeleteSecretCopies removes only those: they may hold what was signed out of.
+func DeleteSecretCopies(dir string) error { return removeAll(dir, "secrets.json.*") }
+
+func removeAll(dir, pattern string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
-		if ok, _ := filepath.Match("secrets.json*", e.Name()); ok {
+		if ok, _ := filepath.Match(pattern, e.Name()); ok {
 			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
 				return err
 			}
